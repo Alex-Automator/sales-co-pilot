@@ -205,7 +205,7 @@ const startHandler = async (req) => {
   try { await lib.mailToken(fetch, box.email, lib.READ); }
   catch (e) { throw new HttpsError('failed-precondition', 'MAIL_READ ' + e.message.slice(0, 300)); }
   await countUse(uid, 'm', 30);
-  const optOn = card.optOut == null ? !!(v.opt && v.opt.on) : !!card.optOut, now = Date.now(), ids = fresh.map((p) => `${d.cardId}_${p.lead}`);
+  const now = Date.now(), ids = fresh.map((p) => `${d.cardId}_${p.lead}`);
   for (let i = 0; i < fresh.length; i += 400) {
     const batch = db().batch();
     fresh.slice(i, i + 400).forEach((p) => batch.set(db().collection('sends').doc(`${d.cardId}_${p.lead}`), Object.assign(p, { cid: d.cardId, status: 'queued', i: 0, due: lib.FAR, errs: 0, queuedAt: now })));
@@ -216,7 +216,7 @@ const startHandler = async (req) => {
   const queue = (prev.exists && prev.data().status === 'active' ? (prev.data().queue || []).filter((x) => !ids.includes(x)) : []).concat(ids);
   const meta = {}, pm = (prev.exists && prev.data().meta) || {}; queue.forEach((id) => { if (pm[id]) meta[id] = pm[id]; }); fresh.forEach((p) => { meta[`${d.cardId}_${p.lead}`] = `${p.tz || ''}|${p.dom || ''}`; });
   await runRef.set({ kind: solo ? 'contact' : 'campaign', meta, bounceAck: (prev.exists && prev.data().bounceAck) || 0, cid: d.cardId, vid: card.vid, owner: uid, acl: card.acl || [], cardTitle: card.title || '', cardVec: card.vec || {}, from: box.email, fromName: box.name || user.name || '', sig: sgn.sig, sigHtml: sgn.sigHtml, sigId: sgn.id,
-    foot: optOn ? (v.opt && v.opt.text) || '' : '', tz: String(d.tz || 'UTC').slice(0, 60), unitMs, status: 'active', startedAt: prev.exists ? prev.data().startedAt || now : now, updatedAt: now, queue });
+    foot: lib.footOf(sgn, v, card), tz: String(d.tz || 'UTC').slice(0, 60), unitMs, status: 'active', startedAt: prev.exists ? prev.data().startedAt || now : now, updatedAt: now, queue });
   return { queued: fresh.length, already: plan.length - fresh.length, from: box.email, forbidden, dupes };
 };
 exports.campaignStart = onCall({ timeoutSeconds: 120, memory: '512MiB' }, startHandler);

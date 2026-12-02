@@ -301,8 +301,12 @@ function inlineImages(html) {
 }
 // A mailbox may keep several signatures (for example "US" and "Europe"). The first one lives in the mailbox itself
 // (sig, sigHtml, sigLabel) and has the id ''; the others are in box.more. A card names the one it wants by id.
-const sigsOf = (box) => [{ id: '', label: (box && box.sigLabel) || '', sig: (box && box.sig) || '', sigHtml: (box && box.sigHtml) || '' }]
-  .concat(((box && box.more) || []).filter((x) => x && x.id).map((x) => ({ id: String(x.id), label: x.label || '', sig: x.sig || '', sigHtml: x.sigHtml || '' })));
+// Each signature may carry its own footer (foot): the opt-out line and company details that go under it.
+const sigsOf = (box) => [{ id: '', label: (box && box.sigLabel) || '', sig: (box && box.sig) || '', sigHtml: (box && box.sigHtml) || '', foot: (box && box.sigFoot) || '' }]
+  .concat(((box && box.more) || []).filter((x) => x && x.id).map((x) => ({ id: String(x.id), label: x.label || '', sig: x.sig || '', sigHtml: x.sigHtml || '', foot: x.foot || '' })));
+// The footer of a letter: the one of the chosen signature (older vectors kept their own text; it still works when the
+// signature has none). On by default whenever there is a text; a card can switch it off (optOut false) or back on.
+const footOf = (sg, v, card) => { const text = (sg && sg.foot) || ((v && v.opt && v.opt.on && v.opt.text) || ''); return (card && card.optOut != null ? !!card.optOut : !!text) ? text : ''; };
 const sigPick = (box, id) => { const all = sigsOf(box); return all.find((x) => x.id === String(id || '')) || all[0]; };
 // A letter in the form Gmail accepts: plain text, or plain text plus an HTML version when the mailbox has an HTML signature.
 // body is the letter itself; sig is the plain signature (and opt-out line); sigHtml replaces sig in the HTML version.
@@ -605,4 +609,4 @@ async function sendStep(fetchFn, tokens, d, run, now, rules) {
   return out;
 }
 
-module.exports = { sigsOf, sigPick, chance, human, dayPlan, nextNewAt, reminderAt, sleep, assignVariants, mailSearch, mailThread, tzOf, companyDomain, isAutoReply, replyKind, sentSince, nextCheck, convo, reply, replyPrompt, unquote, mailText, READ, SEND, wroteBack, sendState, emptyVars, rawMail, sendMail, MAILER, mailToken, planRun, sendStep, threadState, tokenFor, localParts, inWindow, capFor, gapFor, watchPlan, UNIT, FAR, MODELS, LIMITS, brief, draftPrompt, polishPrompt, reviewPrompt, revisePrompt, parseJson, run, research, criterion, find, emailsOf, safeUrl, pageText, pageLinks, snippets, termsOf };
+module.exports = { sigsOf, sigPick, footOf, chance, human, dayPlan, nextNewAt, reminderAt, sleep, assignVariants, mailSearch, mailThread, tzOf, companyDomain, isAutoReply, replyKind, sentSince, nextCheck, convo, reply, replyPrompt, unquote, mailText, READ, SEND, wroteBack, sendState, emptyVars, rawMail, sendMail, MAILER, mailToken, planRun, sendStep, threadState, tokenFor, localParts, inWindow, capFor, gapFor, watchPlan, UNIT, FAR, MODELS, LIMITS, brief, draftPrompt, polishPrompt, reviewPrompt, revisePrompt, parseJson, run, research, criterion, find, emailsOf, safeUrl, pageText, pageLinks, snippets, termsOf };

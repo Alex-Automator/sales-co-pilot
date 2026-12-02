@@ -4,7 +4,7 @@
 const crypto = require('crypto');
 
 const VERSIONS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
-const SERVER = { name: 'vector-sales-co-pilot', title: 'VECTOR — Sales-co-pilot', version: '0.9.2' };
+const SERVER = { name: 'vector-sales-co-pilot', title: 'VECTOR — Sales-co-pilot', version: '0.9.3' };
 const hashKey = (key) => crypto.createHash('sha256').update(String(key)).digest('hex');
 const newKey = () => 'vk_' + crypto.randomBytes(32).toString('base64url');
 
@@ -207,7 +207,7 @@ module.exports = function makeBridge({ db, lib, fetchFn, calls }) {
       const [ps, cards] = await Promise.all([Promise.all(['company', 'direction', 'audience', 'topic'].map((z) => one('params', v[z]))), col('cards').where('vid', '==', v.id).get()]);
       const list = cards.docs.map((x) => Object.assign({ id: x.id }, born(x), x.data())).filter((c) => sees(me, c));
       return { id: v.id, created: made(v), company: ps[0] && { id: ps[0].id, name: ps[0].name }, direction: ps[1] && { id: ps[1].id, name: ps[1].name }, audience: ps[2] && { id: ps[2].id, name: ps[2].name }, topic: ps[3] && { id: ps[3].id, name: ps[3].name, hook: clip(((ps[3].s) || {}).hook, 400) },
-        opt_out_line: (v.opt || {}).on ? (v.opt || {}).text || 'on' : 'off', library_links: (await handlers.get_library(me)).links.filter((d) => !d.company || d.company === (ps[0] || {}).name).slice(0, 30), cards: list.slice(0, 300).map(cardBrief), total_cards: list.length };
+        library_links: (await handlers.get_library(me)).links.filter((d) => !d.company || d.company === (ps[0] || {}).name).slice(0, 30), cards: list.slice(0, 300).map(cardBrief), total_cards: list.length };
     },
     async get_card(me, a) {
       const c = await cardOf(me, a.card_id), f = Object.assign({}, c.f || {});
@@ -270,7 +270,7 @@ module.exports = function makeBridge({ db, lib, fetchFn, calls }) {
   }
   // The signatures of a mailbox as Claude sees them: a name to choose by and the text. The first one is the main one.
   const sigName = (x, i) => x.label || (i ? 'signature ' + (i + 1) : 'main');
-  const sigList = (b) => { const all = lib.sigsOf(b); return all.length > 1 || all[0].label ? all.map((x, i) => drop({ name: sigName(x, i), main: !i, text: clip(x.sig, 400), has_html_version: !!x.sigHtml })) : ''; };
+  const sigList = (b) => { const all = lib.sigsOf(b); return all.length > 1 || all[0].label || all[0].foot ? all.map((x, i) => drop({ name: sigName(x, i), main: !i, text: clip(x.sig, 400), footer_with_opt_out: clip(x.foot, 400), has_html_version: !!x.sigHtml })) : ''; };
   const sigByName = (b, want) => { const all = lib.sigsOf(b), w = String(want || '').trim().toLowerCase(); return all.find((x, i) => sigName(x, i).toLowerCase() === w || (x.id && x.id === want)) || (w === 'main' || !w ? all[0] : null); };
   // The mailboxes this person owns, across the companies they see. Mail is read only from one's own mailboxes.
   const myBoxes = async (me) => { const out = []; (await mine(me, 'params')).filter((p) => p.zone === 'company').forEach((co) => (((co.s || {}).mailboxes) || []).forEach((b) => { if (b.owner === me.uid && b.email) out.push({ email: b.email, company: co.name }); })); return out; };
@@ -487,7 +487,7 @@ module.exports = function makeBridge({ db, lib, fetchFn, calls }) {
       const sender = box ? box.name || me.name : '', lang = String(seq.lang || 'en').toLowerCase();
       if (sender && /[^\u0000-\u024f]/.test(sender) && !['uk', 'ru', 'bg', 'sr', 'kk', 'be'].includes(lang)) notes.push(`The sender name of ${box.email} is "${sender}" — not in Latin letters, while the letters are in "${lang}". Recipients read it next to the address. Offer the person a Latin spelling and save it with set_company_profile (company_id, mailbox, sender_name).`);
       return Object.assign({ ready: !problems.length }, drop({ problems, notes, variant_shares: shares, card: c.title, kind: solo ? 'one contact' : 'campaign', mailbox: box ? box.email : '', sender_name: box ? box.name || me.name : '', signature: box ? (() => { const all = lib.sigsOf(box), g = all.find((x) => x.id === String(seq.sigId || '')) || all[0], i = all.indexOf(g); return drop({ name: all.length > 1 || g.label ? sigName(g, i) : '', text: clip(g.sig, 400) || (g.sigHtml ? '(HTML signature)' : 'none: the letters go without a signature'), others_available: all.length > 1 ? all.filter((x) => x !== g).map((x) => sigName(x, all.indexOf(x))) : '' }); })() : '', would_write_to: fresh.length, already_written_to: people.length - fresh.length, skipped_forbidden: forbidden.length,
-        people: fresh.slice(0, 15).map((l) => drop({ name: [l.f.firstName, l.f.lastName].filter(Boolean).join(' '), email: l.f.email, company: l.f.company })), opt_out_line: (c.optOut == null ? !!((v || {}).opt || {}).on : !!c.optOut) ? ((v || {}).opt || {}).text || 'on' : 'off',
+        people: fresh.slice(0, 15).map((l) => drop({ name: [l.f.firstName, l.f.lastName].filter(Boolean).join(' '), email: l.f.email, company: l.f.company })), opt_out_line: box ? lib.footOf(lib.sigPick(box, seq.sigId), v, c) || (c.optOut === false ? 'switched off for this card' : 'none: the chosen signature has no footer text (the person writes it in the company settings, under the signature)') : 'off',
         letters, already_running: run.exists && run.data().status === 'active', paused: run.exists && run.data().paused ? 'paused: too many bounced letters; a start continues it' : '', sending_rules: ruleText, forecast }));
     },
     async start_sending(me, a) {

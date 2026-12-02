@@ -343,3 +343,7 @@ than one, and resets when the mailbox changes). The start copies the chosen sign
 sigId); a reply card keeps the id in mail.sig, so answers from the card go with the same signature. A signature that
 was removed falls back to the main one. Through the bridge Claude sees the names and plain texts (never the HTML),
 chooses one with update_card(signature), and launch_check tells which one will go; it cannot edit signatures.
+The footer (opt-out line, company details, postal address) now belongs to each signature: `sigFoot` for the main one,
+`foot` for the others, written under the signature in the company settings. It goes into every letter with that
+signature; a card can switch it off for itself (optOut false) in step "Sending". The text that older vectors kept
+(vector.opt) still works when the chosen signature has no footer; the vector settings no longer offer to write one.
