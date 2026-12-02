@@ -119,9 +119,9 @@ exports.mailTest = onCall({ timeoutSeconds: 60, memory: '256MiB' }, async (req) 
   const superAdmin = meta.exists && meta.data().adminUid === uid;
   if (!superAdmin && box.owner !== uid) throw new HttpsError('permission-denied', 'You can test only your own mailboxes.');
   await countUse(uid, 'm', 30);
-  const sig = box.sig || '';
+  const sg = lib.sigPick(box, d.sig), sig = sg.sig;
   try {
-    const r = await lib.sendMail(fetch, { from: box.email, fromName: box.name || (user.data() || {}).name || '', to, sigHtml: box.sigHtml || '', subject: 'VECTOR: test letter from ' + box.email,
+    const r = await lib.sendMail(fetch, { from: box.email, fromName: box.name || (user.data() || {}).name || '', to, sigHtml: sg.sigHtml, subject: 'VECTOR: test letter from ' + box.email,
       sig, body: 'This is a test letter from VECTOR.\n\nIf you are reading it, the program can send mail from ' + box.email + '.\nЦе тестовий лист із VECTOR: надсилання з цієї скриньки працює.' });
     return { ok: true, to, id: r.id };
   } catch (e) {
@@ -211,10 +211,11 @@ const startHandler = async (req) => {
     fresh.slice(i, i + 400).forEach((p) => batch.set(db().collection('sends').doc(`${d.cardId}_${p.lead}`), Object.assign(p, { cid: d.cardId, status: 'queued', i: 0, due: lib.FAR, errs: 0, queuedAt: now })));
     await batch.commit();
   }
+  const sgn = lib.sigPick(box, (card.seq || {}).sigId); // the signature this card asked for, or the main one of the mailbox
   const runRef = db().collection('runs').doc(d.cardId), prev = await runRef.get();
   const queue = (prev.exists && prev.data().status === 'active' ? (prev.data().queue || []).filter((x) => !ids.includes(x)) : []).concat(ids);
   const meta = {}, pm = (prev.exists && prev.data().meta) || {}; queue.forEach((id) => { if (pm[id]) meta[id] = pm[id]; }); fresh.forEach((p) => { meta[`${d.cardId}_${p.lead}`] = `${p.tz || ''}|${p.dom || ''}`; });
-  await runRef.set({ kind: solo ? 'contact' : 'campaign', meta, bounceAck: (prev.exists && prev.data().bounceAck) || 0, cid: d.cardId, vid: card.vid, owner: uid, acl: card.acl || [], cardTitle: card.title || '', cardVec: card.vec || {}, from: box.email, fromName: box.name || user.name || '', sig: box.sig || '', sigHtml: box.sigHtml || '',
+  await runRef.set({ kind: solo ? 'contact' : 'campaign', meta, bounceAck: (prev.exists && prev.data().bounceAck) || 0, cid: d.cardId, vid: card.vid, owner: uid, acl: card.acl || [], cardTitle: card.title || '', cardVec: card.vec || {}, from: box.email, fromName: box.name || user.name || '', sig: sgn.sig, sigHtml: sgn.sigHtml, sigId: sgn.id,
     foot: optOn ? (v.opt && v.opt.text) || '' : '', tz: String(d.tz || 'UTC').slice(0, 60), unitMs, status: 'active', startedAt: prev.exists ? prev.data().startedAt || now : now, updatedAt: now, queue });
   return { queued: fresh.length, already: plan.length - fresh.length, from: box.email, forbidden, dupes };
 };
@@ -268,7 +269,7 @@ const convoHandler = async (req) => {
   if (!m && card.parent) {
     const [snap, run] = await Promise.all([sendsOf(card.parent), db().collection('runs').doc(card.parent).get()]);
     const s = snap.docs.map((x) => x.data()).find((x) => String(x.to || '').toLowerCase() === to && (x.sentAt || []).length);
-    if (s && run.exists) m = { box: run.data().from, threads: (s.threads || []).concat(s.threadId || []).filter((x, i, a) => x && a.indexOf(x) === i), since: s.sentAt[0] };
+    if (s && run.exists) m = { box: run.data().from, sig: run.data().sigId || '', threads: (s.threads || []).concat(s.threadId || []).filter((x, i, a) => x && a.indexOf(x) === i), since: s.sentAt[0] };
   }
   if (!m) throw new HttpsError('failed-precondition', 'NO_CONVO');
   const vec = await db().collection('vectors').doc(String(card.vid || '-')).get(), v = vec.exists ? vec.data() : {}, co = await param(v.company);
@@ -303,13 +304,13 @@ const convoHandler = async (req) => {
   const subject = last ? 'Re: ' + String(last.subject || '').replace(/^(\s*(re|fwd?|aw|wg)\s*:\s*)+/i, '') : String(d.subject || '').trim();
   if (!subject) throw new HttpsError('invalid-argument', 'The subject is empty.');
   let sent;
-  try { sent = await lib.sendMail(fetch, { from: m.box, fromName: box.name || user.name || '', to, subject, body, sig: box.sig || '', sigHtml: box.sigHtml || '', threadId: last ? last.thread : undefined, replyTo: last ? last.msgId || undefined : undefined }, tokens); }
+  try { sent = await lib.sendMail(fetch, { from: m.box, fromName: box.name || user.name || '', to, subject, body, sig: lib.sigPick(box, m.sig).sig, sigHtml: lib.sigPick(box, m.sig).sigHtml, threadId: last ? last.thread : undefined, replyTo: last ? last.msgId || undefined : undefined }, tokens); }
   catch (e) { console.error('convo send failed', e.message); throw new HttpsError('failed-precondition', (/unauthorized_client|access_denied/.test(e.message) ? 'MAIL_ACCESS ' : '') + e.message.slice(0, 300)); }
   const threads = (m.threads || []).concat(last ? last.thread : [], sent.threadId || []).filter((x, i, a) => x && a.indexOf(x) === i);
-  await db().collection('cards').doc(d.cardId).update(Object.assign({ mail: { box: m.box, threads, since: m.since || now }, awaiting: false, reply: '' }, (card.next || {}).text === 'Answer the reply' ? { next: { text: '', date: '' } } : {})).catch(() => {});
+  await db().collection('cards').doc(d.cardId).update(Object.assign({ mail: { box: m.box, sig: m.sig || '', threads, since: m.since || now }, awaiting: false, reply: '' }, (card.next || {}).text === 'Answer the reply' ? { next: { text: '', date: '' } } : {})).catch(() => {});
   // From now on the server watches for their next letter and raises the flag on the card.
   await db().collection('convos').doc(d.cardId).set({ cid: d.cardId, box: m.box, to, since: now, due: now + 10 * 60000, until: now + 30 * 86400000 });
-  return { ok: true, at: now, mail: { box: m.box, threads, since: m.since || now } };
+  return { ok: true, at: now, mail: { box: m.box, sig: m.sig || '', threads, since: m.since || now } };
 };
 exports.convo = onCall({ secrets: [ANTHROPIC_API_KEY, OPENAI_API_KEY], timeoutSeconds: 120, memory: '256MiB' }, convoHandler);
 
@@ -318,7 +319,7 @@ async function replyCard(d, run, ref, kind) {
   if (run.kind === 'contact') { // the person already has a card: it moves to "replied" and asks for an answer
     const cref = db().collection('cards').doc(d.cid), c = (await cref.get()).data(); if (!c) return;
     await cref.update({ awaiting: true, stage: ['new', 'contacted'].includes(c.stage) ? 'replied' : c.stage, next: { text: 'Answer the reply', date: new Date().toISOString().slice(0, 10) }, replyKind: kind || 'human',
-      tags: (c.tags || []).filter((x) => x !== 'auto-reply').concat(kind === 'auto' ? ['auto-reply'] : []), mail: { box: run.from, threads: (d.threads || []).concat(d.threadId || []).filter((x, i, a) => x && a.indexOf(x) === i), since: (d.sentAt || [])[0] || Date.now() } });
+      tags: (c.tags || []).filter((x) => x !== 'auto-reply').concat(kind === 'auto' ? ['auto-reply'] : []), mail: { box: run.from, sig: run.sigId || '', threads: (d.threads || []).concat(d.threadId || []).filter((x, i, a) => x && a.indexOf(x) === i), since: (d.sentAt || [])[0] || Date.now() } });
     await ref.update({ card: d.cid }); return;
   }
   const id = 'k' + ref.id.replace(/[^a-zA-Z0-9]/g, '').slice(-14) + Date.now().toString(36);
@@ -326,7 +327,7 @@ async function replyCard(d, run, ref, kind) {
     f: { jobTitle: d.jobTitle || '', company: d.company || '', email: d.to, phone: '', linkedin: '' }, next: { text: 'Answer the reply', date: new Date().toISOString().slice(0, 10) }, awaiting: true,
     auto: { follow: false, reply: false, notify: true, draft: true }, notes: `${kind === 'auto' ? 'Automatic answer (out of office or similar) to' : 'Replied to'} the campaign "${run.cardTitle}" (variant ${d.variant}, after letter ${d.i}).`, photo: '', blocked: '', okEmail: d.to,
     tags: (d.tags || []).concat(kind === 'auto' ? ['auto-reply'] : []), replyKind: kind || 'human',
-    mail: { box: run.from, threads: (d.threads || []).concat(d.threadId || []).filter((x, i, a) => x && a.indexOf(x) === i), since: (d.sentAt || [])[0] || Date.now() } });
+    mail: { box: run.from, sig: run.sigId || '', threads: (d.threads || []).concat(d.threadId || []).filter((x, i, a) => x && a.indexOf(x) === i), since: (d.sentAt || [])[0] || Date.now() } });
   await db().collection('leads').doc(d.lead).update({ card: id, replied: true }).catch(() => {});
 }
 
@@ -502,7 +503,7 @@ async function tickBody() {
       // The letter is out. Saving that fact must not fail quietly, or the same letter would go again.
       for (let n = 0; ; n++) { try { await job.doc.ref.update(out); break; } catch (e) { if (n >= 3) { console.error('sent but not recorded', job.doc.id, e.message); break; } await new Promise((r) => setTimeout(r, 400 * (n + 1))); } }
       note.boxes[boxMail] = `sent letter ${job.d.i + 1} to ${job.d.to}`;
-      if (job.run.kind === 'contact') await db().collection('cards').doc(job.d.cid).update(Object.assign({ mail: { box: job.run.from, threads: out.threads || [], since: (out.sentAt || [at])[0] } }, first ? { stage: 'contacted' } : {})).catch(() => {});
+      if (job.run.kind === 'contact') await db().collection('cards').doc(job.d.cid).update(Object.assign({ mail: { box: job.run.from, sig: job.run.sigId || '', threads: out.threads || [], since: (out.sentAt || [at])[0] } }, first ? { stage: 'contacted' } : {})).catch(() => {});
       if (first && job.d.dom) doms[job.d.dom] = (doms[job.d.dom] || 0) + 1;
       const sentNew = newToday + (first ? 1 : 0);
       await msRef.set(Object.assign({ firstAt: ms.firstAt || at, lastAt: at, nextAt: at + lib.gapFor(rules, lib.chance.rnd()), day: today, newToday: sentNew, doms: JSON.stringify(doms) },

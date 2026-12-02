@@ -335,3 +335,11 @@ letter the server waits a random 5-40 seconds, so letters do not leave on the mi
 days is due on its day at a random time of the working day (moved to Monday from a weekend). Reminders are not counted
 against the daily limit of new letters. With the switch off the old behaviour stays: letters go as soon as the pause
 allows. Two runs of the server never overlap (a lease in `meta/tick`).
+
+Several signatures in one mailbox (2 Dec 2026). A mailbox keeps a main signature (sig, sigHtml, optional name sigLabel;
+id '') and up to five more in `more: [{id, label, sig, sigHtml}]`, added in the company settings under the mailbox. A
+campaign or contact card chooses one in step "Sending" (seq.sigId; the choice appears only when the mailbox has more
+than one, and resets when the mailbox changes). The start copies the chosen signature into the run (run.sig, sigHtml,
+sigId); a reply card keeps the id in mail.sig, so answers from the card go with the same signature. A signature that
+was removed falls back to the main one. Through the bridge Claude sees the names and plain texts (never the HTML),
+chooses one with update_card(signature), and launch_check tells which one will go; it cannot edit signatures.
