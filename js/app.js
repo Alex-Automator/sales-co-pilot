@@ -50,22 +50,29 @@
   const mineMb = (m) => (m.owner || '') === au.uid || (!CLOUD);
   // The signature of a mailbox, with its opt-out line and company details when those are switched on.
   // A mailbox may keep several signatures ("US", "Europe"): the first lives in the mailbox itself, the others in m.more. A card picks one by id.
-  const sigsOf = (m) => (m ? [{ id: '', label: m.sigLabel || '', sig: m.sig || '', sigHtml: m.sigHtml || '', foot: m.sigFoot || '' }].concat((m.more || []).map((x) => ({ id: x.id, label: x.label || '', sig: x.sig || '', sigHtml: x.sigHtml || '', foot: x.foot || '' }))) : []);
-  const sigFor = (co, email, id) => { const all = sigsOf(((co && co.s.mailboxes) || []).find((x) => x.email === email)); return all.find((x) => x.id === (id || '')) || all[0] || {}; };
-  const sigLabel = (x, i) => x.label || (i ? t('sigN') + ' ' + (i + 1) : t('sigMain'));
-  const sigOf = (co, email, id) => { const all = sigsOf(((co && co.s.mailboxes) || []).find((x) => x.email === email)); return (all.find((x) => x.id === (id || '')) || all[0] || {}).sig || ''; };
-  // The choice of a signature on a card: shown only when the mailbox has more than one.
-  const sigSelect = (co, seq) => { const all = sigsOf(((co && co.s.mailboxes) || []).find((x) => x.email === (seq.from || primaryMailbox(co)))); if (all.length < 2) return '';
-    const cur = all.find((x) => x.id === (seq.sigId || '')) || all[0];
-    return `<label class="fl"><span>${t('sigChoose')}</span><select class="in" data-seqsig>${all.map((x, i) => `<option value="${esc(x.id)}" ${x === cur ? 'selected' : ''}>${esc(sigLabel(x, i))}</option>`).join('')}</select><small class="sub small sigline">${esc((cur.sig || '').split('\n').join(' · ')) || (cur.sigHtml ? 'HTML' : '')}</small></label>`; };
+  // A mailbox keeps one or several signatures ("US", "Europe"): the first lives in the mailbox itself (id ''), the others in m.more.
+  // Each has a name, a note on what it is for (people and AI choose by it), a text or an HTML file, and its own footer.
+  // m.sigDef names the one used when a card has not chosen. (m.foot is where an earlier version kept the footer.)
+  const sigsOf = (m) => (m ? [{ id: '', label: m.sigLabel || '', note: m.sigNote || '', sig: m.sig || '', sigHtml: m.sigHtml || '', foot: m.sigFoot || m.foot || '' }].concat((m.more || []).map((x) => ({ id: x.id, label: x.label || '', note: x.note || '', sig: x.sig || '', sigHtml: x.sigHtml || '', foot: x.foot || '' }))) : []);
+  const sigLabel = (x, i) => x.label || t('sigN') + ' ' + (i + 1);
+  const sigPickOf = (m, id) => { const all = sigsOf(m); return all.find((x) => x.id === (id == null ? (m && m.sigDef) || '' : id)) || all[0] || {}; };
+  const boxOf = (co, email) => ((co && co.s.mailboxes) || []).find((x) => x.email === email);
+  const sigFor = (co, email, id) => sigPickOf(boxOf(co, email), id);
+  const sigOf = (co, email, id) => sigFor(co, email, id).sig || '';
+  // What a signature looks like as plain text when only an HTML file was given: for mail programs that show text only.
+  const htmlText = (h) => { const d = document.createElement('div'); d.innerHTML = String(h || '').replace(/<(script|style)[\s\S]*?<\/\1>/gi, '').replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d)>/gi, '\n').replace(/<\/td>/gi, ' '); return (d.textContent || '').split('\n').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n').slice(0, 1500); };
+  // The mailbox and the signature of a card are chosen in the card; the notes say what each is for.
+  const sigSelect = (co, seq) => { const m = boxOf(co, seq.from || primaryMailbox(co)), all = sigsOf(m); if (!m) return '';
+    const cur = sigPickOf(m, seq.sigId), line = [cur.note, (cur.sig || '').split('\n').join(' · ')].filter(Boolean).join(' — ');
+    return `${m.note ? `<small class="sub small sigline">${esc(m.note)}</small>` : ''}${all.length < 2 ? '' : `<label class="fl"><span>${t('sigChoose')}</span><select class="in" data-seqsig>${all.map((x, i) => `<option value="${esc(x.id)}" ${x.id === cur.id ? 'selected' : ''}>${esc(sigLabel(x, i))}${x.id === ((m.sigDef) || '') ? ' · ' + t('sigDefault') : ''}</option>`).join('')}</select><small class="sub small sigline">${esc(line)}</small></label>`}`; };
   // The opt-out line is a setting of the vector (the default for its cards); a campaign card may switch it for itself.
   const OPT_TEXT = 'Not relevant? Reply "no" and I will not write again.';
   const optOf = (v) => (v && v.opt) || { on: false, text: '' };
   // The footer (opt-out line, company details) belongs to the signature of the mailbox. Older vectors kept a text of their own:
   // it still works when the signature has none. On whenever there is a text; a card can switch it off for itself.
-  const footText = (c, v, co, email) => sigFor(co, email, c && c.seq && c.seq.sigId).foot || (optOf(v).on ? optOf(v).text : '') || '';
+  const footText = (c, v, co, email) => sigFor(co, email, c && c.seq ? c.seq.sigId : null).foot || (optOf(v).on ? optOf(v).text : '') || '';
   const optOn = (c, v, co, email) => (c && c.optOut != null ? !!c.optOut : !!footText(c, v, co, email));
-  const tailOf = (c, v, co, email) => [sigOf(co, email, c && c.seq && c.seq.sigId), optOn(c, v, co, email) && footText(c, v, co, email)].filter(Boolean).join('\n\n');
+  const tailOf = (c, v, co, email) => [sigOf(co, email, c && c.seq ? c.seq.sigId : null), optOn(c, v, co, email) && footText(c, v, co, email)].filter(Boolean).join('\n\n');
   const sgT = (m, j) => (j === undefined || j === '' ? m : (m.more || [])[+j]);
   const myMailboxes = (co) => ((co && co.s.mailboxes) || []).filter(mineMb);
   const primaryMailbox = (co) => { const m = myMailboxes(co); return (m.find((x) => x.primary) || m[0] || {}).email || ''; };
@@ -422,7 +429,7 @@
   // Step 4: from which mailbox, by which rules, and what is still missing before the start.
   function vSend(c) {
     const seq = seqOf(c), v = S.vectors.find((x) => x.id === c.vid), co = v ? item('company', v.company) : null, mbs = myMailboxes(co), s = S.send;
-    const from = mbs.length ? `<select class="in" data-seqfrom>${mbs.map((m) => `<option ${((seq.from || primaryMailbox(co)) === m.email) ? 'selected' : ''}>${esc(m.email)}</option>`).join('')}</select>` : `<span class="sub">${t('noMailbox')}</span>`;
+    const from = mbs.length ? `<select class="in" data-seqfrom>${mbs.map((m) => `<option value="${esc(m.email)}" ${((seq.from || primaryMailbox(co)) === m.email) ? 'selected' : ''}>${esc(m.email)}${m.note ? ' — ' + esc(m.note.slice(0, 50)) : ''}</option>`).join('')}</select>` : `<span class="sub">${t('noMailbox')}</span>`;
     // The card can open straight on this step: ask the server whether the campaign is already running before offering to start it.
     const known = !CLOUD || !!(ui.run && ui.run.cid === c.id);
     if (!known) setTimeout(() => { if (ui.open === c.id && !(ui.run && ui.run.cid === c.id)) runPoll(c.id); }, 0);
@@ -587,7 +594,7 @@
   function vSequence(c) {
     if (hasConvo(c)) return vConvo(c);
     const seq = seqOf(c), v = S.vectors.find((x) => x.id === c.vid), co = v ? item('company', v.company) : null, mbs = myMailboxes(co);
-    const from = mbs.length ? `<select class="in" data-seqfrom>${mbs.map((m) => `<option ${((seq.from || primaryMailbox(co)) === m.email) ? 'selected' : ''}>${esc(m.email)}</option>`).join('')}</select>` : `<span class="sub">${t('noMailbox')}</span>`;
+    const from = mbs.length ? `<select class="in" data-seqfrom>${mbs.map((m) => `<option value="${esc(m.email)}" ${((seq.from || primaryMailbox(co)) === m.email) ? 'selected' : ''}>${esc(m.email)}${m.note ? ' — ' + esc(m.note.slice(0, 50)) : ''}</option>`).join('')}</select>` : `<span class="sub">${t('noMailbox')}</span>`;
     const list = stepsOf(c), vs = varsOf(seq), k = curVar(seq), nextV = ['B', 'C'].find((x) => !seq.alt[x]);
     const cnt = {}, whoGets = {}; const vm = variantMap(seq, S.leads.filter((l) => l.cid === c.id && sendable(l))); S.leads.filter((l) => l.cid === c.id && sendable(l)).forEach((l) => { const x = vm[l.id] || 'A'; cnt[x] = (cnt[x] || 0) + 1; (whoGets[x] = whoGets[x] || []).push([l.f.firstName, l.f.lastName].filter(Boolean).join(' ') || l.f.email); });
     const vtabs = c.type !== 'campaign' ? '' : `<div class="vtabs">${vs.map((x) => `<button class="chip ${x === k ? 'on' : ''}" data-act="seqTab" data-v="${x}">${t('variant')} ${x} · ${cnt[x] || 0}</button>`).join('')}
@@ -685,23 +692,28 @@
     vals.map((v) => `<option value="${v}" ${it.s[k] === v ? 'selected' : ''}>${t(pre + v)}</option>`).join('')}</select></label>`;
   function paramSettings(zone, it) {
     if (zone === 'company') {
-      // One signature of a mailbox: a short name (so that a card can choose it), plain text, and optionally HTML. j is '' for the main one.
-      const sigEd = (m, i, j) => { const x = j === '' ? { label: m.sigLabel, sig: m.sig, sigHtml: m.sigHtml } : m.more[j], ft = j === '' ? m.sigFoot : x.foot, key = m.email + '|' + j, many = (m.more || []).length > 0;
-        return `<div class="sigone ${many ? 'many' : ''}">${many || x.label ? `<div class="lrow"><input class="in" data-mbsiglabel="${i}" data-j="${j}" value="${esc(x.label || '')}" placeholder="${t('sigLabelPh')}" title="${t('sigLabelHint')}">${j === '' ? `<span class="ty">${t('sigMain')}</span>` : `<button class="link" data-act="mbSigDel" data-i="${i}" data-j="${j}" title="${t('del')}">×</button>`}</div>` : ''}
-        <textarea class="in" rows="3" data-mbsig="${i}" data-j="${j}" placeholder="${t('mbSignature')}">${esc(x.sig || '')}</textarea>
-        <details class="sigh" ${x.sigHtml || ui.sigOpen === key ? 'open' : ''}><summary>${t('sigHtml')}</summary><p class="sub small">${t('sigHtmlNote')}</p>
-          <textarea class="in mono" rows="4" data-mbsightml="${i}" data-j="${j}" placeholder="<table>…</table>">${esc(x.sigHtml || '')}</textarea>
-          <div class="acts tight"><label class="btn ghost sm filebtn">${t('sigFile')}<input type="file" accept=".html,.htm,.txt,text/html,text/plain" data-mbsigfile="${i}" data-j="${j}" hidden></label>${x.sigHtml ? `<button class="link small" data-act="mbSigClear" data-i="${i}" data-j="${j}">${t('sigClear')}</button>` : ''}</div>
-          ${x.sigHtml ? `<iframe class="sigprev" sandbox srcdoc="${esc('<body style="margin:8px;background:#fff">' + x.sigHtml + '</body>')}"></iframe>` : ''}</details>
-        ${x.sig ? '' : `<button class="link small" data-act="mbSigPlain" data-i="${i}" data-j="${j}">${t('sigPlain')}</button>`}
-        <label class="fl footf"><span>${t('footLabel')}</span><textarea class="in" rows="2" data-mbfoot="${i}" data-j="${j}" placeholder="${t('footPh')}">${esc(ft || '')}</textarea></label>
-        <p class="sub small">${t('footHint')}${ft ? '' : ` <button class="link small" data-act="mbFootSample" data-i="${i}" data-j="${j}">${t('footSample')}</button>`}</p></div>`; };
-      const boxes = (it.s.mailboxes || []).map((m, i) => (!manages(it) && !mineMb(m) ? '' : `<div class="mbx"><div class="lrow"><button class="radio ${m.primary ? 'on' : ''}" data-act="mbPrimary" data-i="${i}" title="${t('primary')}"></button>
-        <span class="lt">${esc(m.email)}${CLOUD && m.owner !== au.uid ? ` <small class="ownr">${esc(userName(m.owner))}</small>` : ''}</span>${m.primary ? `<span class="ty">${t('primary')}</span>` : ''}<button class="link" data-act="mbRemove" data-i="${i}">×</button></div>
-        <div class="acts tight"><button class="btn ghost sm" data-act="mbTest" data-i="${i}" ${CLOUD && !ui.mbBusy ? '' : 'disabled'} title="${CLOUD ? t('mbTestHint') : t('aiDemoOnly')}">${ui.mbBusy === m.email ? t('aiBusy') : t('mbTest')}</button>
-          ${ui.mbRes && ui.mbRes.email === m.email ? `<span class="sub small ${ui.mbRes.ok ? 'okc' : 'errc'}">${esc(ui.mbRes.text)}</span>` : ''}</div>
-        <input class="in" data-mbname="${i}" value="${esc(m.name || '')}" placeholder="${t('mbName')}" title="${t('mbNameHint')}">
-        ${sigEd(m, i, '')}${(m.more || []).map((x, j) => sigEd(m, i, j)).join('')}
+      // Mailboxes of the company. Each is a card of its own: who sends, what the mailbox is for, and its signatures.
+      // A signature is one line until it is opened; opened, it is one zone: either typed text or the picture of an uploaded HTML file.
+      const sigEd = (m, i, j) => { const all = sigsOf(m), n = j === '' ? 0 : j + 1, x = all[n], key = m.email + '|' + j, def = (m.sigDef || '') === x.id, open = ui.sigEdit === key;
+        const head = `<div class="sgh"><button class="radio ${def ? 'on' : ''}" data-act="mbSigDef" data-i="${i}" data-j="${j}" title="${t('sigDefHint')}"></button>
+          <button class="sgt" data-act="mbSigOpen" data-i="${i}" data-j="${j}"><b>${esc(sigLabel(x, n))}</b>${def ? `<span class="ty">${t('sigDefault')}</span>` : ''}<span class="sgl">${esc((x.sig || '').split('\n').slice(0, 3).join(' · ') || t('sigEmpty'))}</span></button>
+          ${x.sigHtml ? '<span class="chk">HTML</span>' : ''}${x.foot ? `<span class="chk" title="${esc(x.foot)}">${t('sigFootChip')}</span>` : ''}
+          <button class="link small" data-act="mbSigOpen" data-i="${i}" data-j="${j}">${open ? t('done') : t('edit')}</button>${j === '' ? '' : `<button class="link" data-act="mbSigDel" data-i="${i}" data-j="${j}" title="${t('del')}">×</button>`}</div>`;
+        if (!open) return `<div class="sg ${def ? 'def' : ''}">${head}${x.note ? `<div class="sgn">${esc(x.note)}</div>` : ''}</div>`;
+        return `<div class="sg open ${def ? 'def' : ''}">${head}
+          <div class="row2"><input class="in" data-mbsiglabel="${i}" data-j="${j}" value="${esc(x.label)}" placeholder="${t('sigLabelPh')}"><input class="in" data-mbsignote="${i}" data-j="${j}" value="${esc(x.note)}" placeholder="${t('sigNotePh')}" title="${t('noteHint')}"></div>
+          ${x.sigHtml ? `<iframe class="sigprev" sandbox srcdoc="${esc('<body style="margin:8px;background:#fff">' + x.sigHtml + '</body>')}"></iframe>
+            <div class="acts tight"><label class="link small filebtn">${t('sigFileOther')}<input type="file" accept=".html,.htm,.txt,text/html,text/plain" data-mbsigfile="${i}" data-j="${j}" hidden></label><button class="link small" data-act="mbSigClear" data-i="${i}" data-j="${j}">${t('sigClear')}</button></div>`
+          : `<textarea class="in" rows="4" data-mbsig="${i}" data-j="${j}" placeholder="${t('mbSignature')}">${esc(x.sig)}</textarea>
+            <div class="acts tight"><label class="link small filebtn">${t('sigFile')}<input type="file" accept=".html,.htm,.txt,text/html,text/plain" data-mbsigfile="${i}" data-j="${j}" hidden></label></div>`}
+          <textarea class="in" rows="2" data-mbfoot="${i}" data-j="${j}" placeholder="${t('footLabel')}: ${t('footPh')}" title="${t('footHint')}">${esc(x.foot)}</textarea>
+          ${x.foot ? '' : `<button class="link small" data-act="mbFootSample" data-i="${i}" data-j="${j}">${t('footSample')}</button>`}</div>`; };
+      const boxes = (it.s.mailboxes || []).map((m, i) => (!manages(it) && !mineMb(m) ? '' : `<div class="mbx ${m.primary ? 'def' : ''}"><div class="mbh"><button class="radio ${m.primary ? 'on' : ''}" data-act="mbPrimary" data-i="${i}" title="${t('primaryHint')}"></button>
+        <span class="lt"><b>${esc(m.email)}</b>${CLOUD && m.owner !== au.uid ? ` <small class="ownr">${esc(userName(m.owner))}</small>` : ''}</span>${m.primary ? `<span class="ty">${t('primary')}</span>` : ''}
+        <button class="btn ghost sm" data-act="mbTest" data-i="${i}" ${CLOUD && !ui.mbBusy ? '' : 'disabled'} title="${CLOUD ? t('mbTestHint') : t('aiDemoOnly')}">${ui.mbBusy === m.email ? t('aiBusy') : t('mbTest')}</button><button class="link" data-act="mbRemove" data-i="${i}">×</button></div>
+        ${ui.mbRes && ui.mbRes.email === m.email ? `<p class="sub small ${ui.mbRes.ok ? 'okc' : 'errc'}">${esc(ui.mbRes.text)}</p>` : ''}
+        <div class="row2"><input class="in" data-mbname="${i}" value="${esc(m.name || '')}" placeholder="${t('mbName')}" title="${t('mbNameHint')}"><input class="in" data-mbnote="${i}" value="${esc(m.note || '')}" placeholder="${t('mbNotePh')}" title="${t('noteHint')}"></div>
+        <div class="sgs">${sigEd(m, i, '')}${(m.more || []).map((x, j) => sigEd(m, i, j)).join('')}</div>
         ${(m.more || []).length < 5 ? `<button class="link small" data-act="mbSigAdd" data-i="${i}">+ ${t('sigAdd')}</button>` : ''}
         </div>`)).join('');
       // The profile is what AI reads to decide which company should write to a client, and what to say about it.
@@ -1080,7 +1092,7 @@
     sendTog(d) { S.send[d.k] = !S.send[d.k]; commit(); },
     toneToggle(d) { const s = curParam().s; s.tones = s.tones || []; const i = s.tones.indexOf(d.v); if (i < 0) s.tones.push(d.v); else s.tones.splice(i, 1); commit(); },
     vecOpt() { const v = S.vectors.find((x) => x.id === ui.edit.id); v.opt = { on: false, text: '' }; commit(); },
-    mbFootSample(d) { const it = curParam(), m = it.s.mailboxes[+d.i], x = sgT(m, d.j), tx = OPT_TEXT + '\n' + it.name; if (d.j === undefined || d.j === '') m.sigFoot = tx; else x.foot = tx; commit(); },
+    mbFootSample(d) { const it = curParam(), m = it.s.mailboxes[+d.i], x = sgT(m, d.j), tx = OPT_TEXT + '\n' + it.name; if (d.j === undefined || d.j === '') { m.sigFoot = tx; delete m.foot; } else x.foot = tx; commit(); },
     cardOpt() { const c = cur(), v = S.vectors.find((x) => x.id === c.vid), co = item('company', v.company), em = (c.seq || {}).from || primaryMailbox(co); if (!footText(c, v, co, em)) return; c.optOut = !optOn(c, v, co, em); commit(); },
     // Starting sends real mail, so the button asks once more before it does.
     runStart() {
@@ -1181,9 +1193,11 @@
         .then((r) => { ui.mbBusy = ''; ui.mbRes = { email: m.email, ok: true, text: t('mbTestOk') + ' ' + r.to }; render(); },
           (e) => { ui.mbBusy = ''; ui.mbRes = { email: m.email, ok: false, text: String(e && e.message || e) }; render(); }), 1800);
     },
-    mbSigClear(d) { const m = curParam().s.mailboxes[+d.i]; sgT(m, d.j).sigHtml = ''; ui.sigOpen = m.email + '|' + (d.j || ''); commit(); },
-    mbSigAdd(d) { const m = curParam().s.mailboxes[+d.i]; m.more = m.more || []; if (m.more.length < 5) m.more.push({ id: uid('g'), label: '', sig: '', sigHtml: '' }); commit(); },
-    mbSigDel(d) { const m = curParam().s.mailboxes[+d.i]; (m.more || []).splice(+d.j, 1); commit(); },
+    mbSigClear(d) { const m = curParam().s.mailboxes[+d.i]; sgT(m, d.j).sigHtml = ''; commit(); },
+    mbSigOpen(d) { const m = curParam().s.mailboxes[+d.i], key = m.email + '|' + (d.j || ''); ui.sigEdit = ui.sigEdit === key ? '' : key; render(); },
+    mbSigDef(d) { const m = curParam().s.mailboxes[+d.i]; m.sigDef = d.j === undefined || d.j === '' ? '' : m.more[+d.j].id; commit(); },
+    mbSigAdd(d) { const m = curParam().s.mailboxes[+d.i]; m.more = m.more || []; if (m.more.length < 5) { m.more.push({ id: uid('g'), label: '', note: '', sig: '', sigHtml: '', foot: '' }); ui.sigEdit = m.email + '|' + (m.more.length - 1); } commit(); },
+    mbSigDel(d) { const m = curParam().s.mailboxes[+d.i], gone = (m.more || []).splice(+d.j, 1)[0]; if (gone && m.sigDef === gone.id) m.sigDef = ''; ui.sigEdit = ''; commit(); },
     mbSigPlain(d) {
       const it = curParam(), m = it.s.mailboxes[+d.i], site = String(it.s.website || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
       sgT(m, d.j).sig = [m.name || S.user.name, it.name, site].filter(Boolean).join('\n'); commit();
@@ -1293,11 +1307,11 @@
     if (el.dataset.u) { S.user[el.dataset.u] = el.value; save(); return; }
     if (el.dataset.lgname) { legendOf(el.dataset.lgname).label = el.value; save(); return; }
     if (el.dataset.lgcolor) { legendOf(el.dataset.lgcolor).color = el.value; save(); return; }
-    if (p && el.dataset.mbsightml) { const m = p.s.mailboxes[+el.dataset.mbsightml]; sgT(m, el.dataset.j).sigHtml = el.value.slice(0, 80000); ui.sigOpen = m.email + '|' + (el.dataset.j || ''); save(); return; }
     if (p && el.dataset.mbsiglabel) { const m = p.s.mailboxes[+el.dataset.mbsiglabel], v = el.value.slice(0, 30); if (el.dataset.j) m.more[+el.dataset.j].label = v; else m.sigLabel = v; save(); return; }
-    if (p && el.dataset.mbfoot) { p.s.mailboxes[+el.dataset.mbfoot].foot = el.value; save(); return; }
     if (p && el.dataset.mbname) { p.s.mailboxes[+el.dataset.mbname].name = el.value.slice(0, 80); save(); return; }
-    if (p && el.dataset.mbfoot) { const m = p.s.mailboxes[+el.dataset.mbfoot], v = el.value.slice(0, 600); if (el.dataset.j) m.more[+el.dataset.j].foot = v; else m.sigFoot = v; save(); return; }
+    if (p && el.dataset.mbfoot) { const m = p.s.mailboxes[+el.dataset.mbfoot], v = el.value.slice(0, 600); if (el.dataset.j) m.more[+el.dataset.j].foot = v; else { m.sigFoot = v; delete m.foot; } save(); return; }
+    if (p && el.dataset.mbnote) { p.s.mailboxes[+el.dataset.mbnote].note = el.value.slice(0, 200); save(); return; }
+    if (p && el.dataset.mbsignote) { const m = p.s.mailboxes[+el.dataset.mbsignote], v = el.value.slice(0, 200); if (el.dataset.j) m.more[+el.dataset.j].note = v; else m.sigNote = v; save(); return; }
     if (p && el.dataset.mbsig) { sgT(p.s.mailboxes[+el.dataset.mbsig], el.dataset.j).sig = el.value; save(); return; }
     if (p && el.dataset.s) { p.s[el.dataset.s] = el.value; save(); return; }
     if (p && el.hasAttribute('data-pname')) { p.name = el.value; save(); return; }
@@ -1315,15 +1329,14 @@
     if (el.hasAttribute('data-file')) { takeImage(el.files[0]); return; }
     if (el.hasAttribute('data-leadvar')) { const l = S.leads.find((x) => x.id === el.dataset.leadvar); if (l) { if (el.value) l.var = el.value; else delete l.var; commit(); } return; }
     if (el.hasAttribute('data-leadfile')) { const f = el.files[0]; if (f && c) f.text().then((txt) => importLeads(c, txt)); return; }
-    if (el.hasAttribute('data-seqfrom') && c) { const q = seqOf(c); if (q.from !== el.value) q.sigId = ''; q.from = el.value; commit(); return; }
+    if (el.hasAttribute('data-seqfrom') && c) { const q = seqOf(c); if (q.from !== el.value) delete q.sigId; q.from = el.value; commit(); return; }
     if (el.hasAttribute('data-seqsig') && c) { seqOf(c).sigId = el.value; commit(); return; }
     if (el.hasAttribute('data-seqsplit') && c) { seqOf(c).split = el.value; commit(); return; }
     if (el.hasAttribute('data-seqwho') && c) { render(); return; }
     if (el.dataset.crit && c) { render(); return; }
-    if (el.dataset.mbsightml) { render(); return; }
     if (el.dataset.mbsigfile && el.files && el.files[0]) {
       const it = curParam(), i = +el.dataset.mbsigfile, rd = new FileReader();
-      const j = el.dataset.j || ''; rd.onload = () => { const m = it.s.mailboxes[i]; sgT(m, j).sigHtml = String(rd.result || '').slice(0, 80000); ui.sigOpen = m.email + '|' + j; commit(); };
+      const j = el.dataset.j || ''; rd.onload = () => { const m = it.s.mailboxes[i], x = sgT(m, j), h = String(rd.result || '').slice(0, 80000); x.sigHtml = h; x.sig = htmlText(h) || x.sig || ''; commit(); };
       rd.readAsText(el.files[0]); return;
     }
     if (el.dataset.lemail) { const l = S.leads.find((x) => x.id === el.dataset.lemail), e = el.value.trim().toLowerCase(); if (l && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) { l.f.email = e; if (!CLOUD) l.okEmail = e; commit(); checkLeads(); } return; }

@@ -347,3 +347,10 @@ The footer (opt-out line, company details, postal address) now belongs to each s
 `foot` for the others, written under the signature in the company settings. It goes into every letter with that
 signature; a card can switch it off for itself (optOut false) in step "Sending". The text that older vectors kept
 (vector.opt) still works when the chosen signature has no footer; the vector settings no longer offer to write one.
+Mailboxes and signatures as a small base (2 Dec 2026, later). In the company settings every mailbox is a card: default
+marker (radio, highlighted outline), sender name, a note on what the mailbox is for, and its signatures. A signature is
+one line (name, default marker, first lines, "HTML", "opt-out") until opened; opened it is one zone: typed text, or the
+picture of an uploaded HTML file (the code is not shown; the plain-text version is derived from the file). Each
+signature has a name, a note on what it is for, and its footer. `sigDef` names the default signature of a mailbox; a
+card without a choice (seq.sigId absent) uses it. People choose the mailbox and the signature in the card (step
+Sending), where the notes are shown; Claude reads the notes through the bridge (what_it_is_for) and chooses by them.

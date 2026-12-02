@@ -302,12 +302,13 @@ function inlineImages(html) {
 // A mailbox may keep several signatures (for example "US" and "Europe"). The first one lives in the mailbox itself
 // (sig, sigHtml, sigLabel) and has the id ''; the others are in box.more. A card names the one it wants by id.
 // Each signature may carry its own footer (foot): the opt-out line and company details that go under it.
-const sigsOf = (box) => [{ id: '', label: (box && box.sigLabel) || '', sig: (box && box.sig) || '', sigHtml: (box && box.sigHtml) || '', foot: (box && box.sigFoot) || '' }]
-  .concat(((box && box.more) || []).filter((x) => x && x.id).map((x) => ({ id: String(x.id), label: x.label || '', sig: x.sig || '', sigHtml: x.sigHtml || '', foot: x.foot || '' })));
+// note says what a signature is for; box.sigDef names the one used when a card has not chosen (box.foot: an earlier place of the footer).
+const sigsOf = (box) => [{ id: '', label: (box && box.sigLabel) || '', note: (box && box.sigNote) || '', sig: (box && box.sig) || '', sigHtml: (box && box.sigHtml) || '', foot: (box && (box.sigFoot || box.foot)) || '' }]
+  .concat(((box && box.more) || []).filter((x) => x && x.id).map((x) => ({ id: String(x.id), label: x.label || '', note: x.note || '', sig: x.sig || '', sigHtml: x.sigHtml || '', foot: x.foot || '' })));
 // The footer of a letter: the one of the chosen signature (older vectors kept their own text; it still works when the
 // signature has none). On by default whenever there is a text; a card can switch it off (optOut false) or back on.
 const footOf = (sg, v, card) => { const text = (sg && sg.foot) || ((v && v.opt && v.opt.on && v.opt.text) || ''); return (card && card.optOut != null ? !!card.optOut : !!text) ? text : ''; };
-const sigPick = (box, id) => { const all = sigsOf(box); return all.find((x) => x.id === String(id || '')) || all[0]; };
+const sigPick = (box, id) => { const all = sigsOf(box), want = id == null ? String((box && box.sigDef) || '') : String(id); return all.find((x) => x.id === want) || all.find((x) => x.id === String((box && box.sigDef) || '')) || all[0]; };
 // A letter in the form Gmail accepts: plain text, or plain text plus an HTML version when the mailbox has an HTML signature.
 // body is the letter itself; sig is the plain signature (and opt-out line); sigHtml replaces sig in the HTML version.
 function rawMail({ from, fromName, to, subject, body, sig, sigHtml, foot, replyTo }) {
