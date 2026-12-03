@@ -370,3 +370,7 @@ Criterion check by the server. update_card(check_criterion: true) through the br
 scheduled function `checker` (every minute) checks about five companies at a time with the same research as the
 program, writes chk and the tag into every person of the company and reuses answers other campaigns got under the same
 criterion. get_card shows criterion_check (state, companies checked / total).
+Cost of the criterion check (3 Dec 2026). The second web search (ChatGPT) reads whole pages, about 26,000 tokens a
+company; 100 companies on gpt-6.1-sol cost about 10 USD. Now a clear "no" from the first search (Claude, fast model) is
+final, ChatGPT is asked only after "unsure" or a failure, and on the cheapest OpenAI model that accepts the search tool
+(gpt-6-luna, then gpt-6.1-terra, then gpt-6.1-sol). Letter review by ChatGPT stays on gpt-6.1-sol.

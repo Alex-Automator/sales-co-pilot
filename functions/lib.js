@@ -1,7 +1,10 @@
 // Everything here is plain logic with no Firebase in it, so it can be tested on its own.
 
 // Which model does what. Change a name here and deploy again to switch models.
-const MODELS = { claude: 'claude-sonnet-5-5', gpt: 'gpt-6.1-sol', fast: 'claude-haiku-5-5' };
+const MODELS = { claude: 'claude-sonnet-5-5', gpt: 'gpt-6.1-sol', fast: 'claude-haiku-5-5',
+  // The second web search of the criterion check reads whole pages (about 26,000 tokens a company), so it runs on the
+  // cheapest OpenAI model; if that one refuses the search tool, the next in the list is tried.
+  gptSearch: ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.1-sol'] };
 const LIMITS = { perUserPerDay: 150, researchPerUserPerDay: 2500, first: 120, follow: 60 };
 
 const clean = (v, max) => String(v == null ? '' : v).replace(/\s+\n/g, '\n').trim().slice(0, max || 2000);
@@ -108,10 +111,10 @@ async function askClaude(fetchFn, key, p, model) {
   return (d.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
 }
 
-async function askGpt(fetchFn, key, p) {
+async function askGpt(fetchFn, key, p, model) {
   const auth = { authorization: 'Bearer ' + key };
   try {
-    const d = await post(fetchFn, 'https://api.openai.com/v1/responses', auth, Object.assign({ model: MODELS.gpt, instructions: p.system, input: p.user, max_output_tokens: 4000 }, p.search ? { tools: [{ type: 'web_search' }] } : {}));
+    const d = await post(fetchFn, 'https://api.openai.com/v1/responses', auth, Object.assign({ model: model || MODELS.gpt, instructions: p.system, input: p.user, max_output_tokens: 4000 }, p.search ? { tools: [{ type: 'web_search' }] } : {}));
     if (typeof d.output_text === 'string' && d.output_text) return d.output_text;
     return (d.output || []).flatMap((o) => o.content || []).map((c) => c.text || '').join('');
   } catch (e) {
@@ -236,7 +239,13 @@ async function research(fetchFn, keys, { website, company, criterion: crit, term
   let a, b, errs = [];
   try { a = verdict(await askClaude(fetchFn, keys.claude, p, MODELS.fast)); } catch (e) { errs.push('Claude search: ' + e.message); }
   if (a && a.fit === 'yes') return { s: 'yes', ev: a.ev, proj: a.proj, url: a.url, by: 'claude' };
-  try { b = verdict(await askGpt(fetchFn, keys.gpt, p)); } catch (e) { errs.push('ChatGPT search: ' + e.message); }
+  // A clear "no" from the first search is accepted as it is. The second, costlier search is asked only when the first
+  // one was not sure or failed.
+  if (a && a.fit === 'no') return { s: 'no', ev: 'A web search found nothing; ' + siteNote + '.', proj: '', url: '', by: 'claude' };
+  for (const m of MODELS.gptSearch) {
+    try { b = verdict(await askGpt(fetchFn, keys.gpt, p, m)); break; }
+    catch (e) { if ((e.status === 400 || e.status === 404) && m !== MODELS.gptSearch[MODELS.gptSearch.length - 1]) continue; errs.push('ChatGPT search: ' + e.message); break; }
+  }
   if (a && b && a.fit === 'no' && b.fit === 'no') return { s: 'no', ev: 'Two independent searches found nothing; ' + siteNote + '.', proj: '', url: '', by: 'both' };
   const best = b && b.fit === 'yes' ? b : [a, b].find((x) => x && x.fit === 'unsure') || a || b;
   const why = b && b.fit === 'yes' ? 'ChatGPT found this, Claude did not: ' : errs.length ? errs.join('; ').slice(0, 200) + '. ' : 'Not clear: ';
