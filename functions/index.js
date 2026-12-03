@@ -150,7 +150,7 @@ async function cardGuard(req) {
 const forbiddenFor = async (uid) => { const g = await db().collection('guards').doc(String(uid || '-')).get(); return ((g.exists && g.data().list) || []).map((x) => String(x).trim().toLowerCase().replace(/^@/, '')).filter(Boolean); };
 const isForbidden = (list, email) => { const e = String(email || '').trim().toLowerCase(); return list.some((g) => e === g || e.endsWith('@' + g)); };
 const sendsOf = (cardId) => db().collection('sends').where('cid', '==', cardId).get();
-const rulesNow = async () => { const s = await db().collection('workspace').doc('shared').get(); return Object.assign({ start: 3, step: 2, cap: 10, gapMin: 10, gapMax: 20, from: 9, to: 17, workdays: true, coldSecondary: true, perDomain: 2, bounce: 3 }, (s.exists && s.data().send) || {}); };
+const rulesNow = async () => { const s = await db().collection('workspace').doc('shared').get(); return Object.assign({ start: 3, step: 2, cap: 10, gapMin: 10, gapMax: 20, from: 9, to: 17, workdays: true, holidays: true, coldSecondary: true, perDomain: 2, bounce: 3 }, (s.exists && s.data().send) || {}); };
 const inChunks = async (items, n, fn) => { for (let i = 0; i < items.length; i += n) await Promise.all(items.slice(i, i + n).map(fn)); };
 
 // campaignStart({ cardId, tz }) -> { queued, already, from }.
@@ -172,7 +172,7 @@ const startHandler = async (req) => {
   if (rules.coldSecondary && box.primary) throw new HttpsError('failed-precondition', `RULE_PRIMARY ${box.email}`);
   const unitMs = lib.UNIT[(card.seq || {}).unit] || lib.UNIT.d;
   let plan;
-  try { plan = lib.planRun({ card, leads: leadSnap.docs.map((x) => x.data()), myName: user.name || '', unitMs }); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
+  try { plan = lib.planRun({ card, leads: leadSnap.docs.map((x) => x.data()), myName: (box && box.name) || user.name || '', unitMs }); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
   // The admin's forbidden list for this person is checked here too, not only on the screen; one address gets one chain.
   const banned = await forbiddenFor(uid), total = plan.length, seenTo = {};
   old.docs.forEach((x) => { const o = x.data(); if (o.status !== 'queued') seenTo[String(o.to || '').toLowerCase()] = x.id; });
@@ -212,6 +212,9 @@ const startHandler = async (req) => {
     await batch.commit();
   }
   const sgn = lib.sigPick(box, (card.seq || {}).sigId); // the signature this card asked for, or the main one of the mailbox
+  // Letters in English must not go out under a Cyrillic sender name or signature (the Google account name is often Cyrillic).
+  const cyr = lib.cyrillicIn({ lang: (card.seq || {}).lang, fromName: box.name || user.name || '', sig: sgn.sig, sigHtml: sgn.sigHtml, foot: lib.footOf(sgn, v, card) });
+  if (cyr.length) throw new HttpsError('failed-precondition', `CYRILLIC ${cyr.join(',')}|${box.email}|${box.name ? '' : 'account'}`);
   const runRef = db().collection('runs').doc(d.cardId), prev = await runRef.get();
   const queue = (prev.exists && prev.data().status === 'active' ? (prev.data().queue || []).filter((x) => !ids.includes(x)) : []).concat(ids);
   const meta = {}, pm = (prev.exists && prev.data().meta) || {}; queue.forEach((id) => { if (pm[id]) meta[id] = pm[id]; }); fresh.forEach((p) => { meta[`${d.cardId}_${p.lead}`] = `${p.tz || ''}|${p.dom || ''}`; });
@@ -233,10 +236,12 @@ exports.campaignStatus = onCall({ timeoutSeconds: 30, memory: '256MiB' }, async 
     let readErr = ''; try { await lib.mailToken(fetch, r.from, lib.READ); } catch (e) { readErr = e.message.slice(0, 240); }
     box = { readErr, from: r.from, nextAt: m.nextAt || 0, newToday: m.day === day ? m.newToday || 0 : 0, capToday: lib.capFor(rules, m.firstAt, now), open: lib.inWindow(rules, now, r.tz) };
     // Why people in the queue are not being written to right now: their working day is off, or their company had its share today.
-    const doms = m.day === day ? JSON.parse(m.doms || '{}') : {}, perDom = +rules.perDomain || 0, meta = r.meta || {}; let hours = 0, company = 0;
-    (r.queue || []).forEach((id) => { const [z, dom] = String(meta[id] || '|').split('|'); if (!lib.inWindow(rules, now, z || r.tz)) hours++; else if (perDom && dom && (doms[dom] || 0) >= perDom) company++; });
-    all.forEach((x) => { if (x.status === 'active' && x.i < x.steps.length && x.due <= now && !lib.inWindow(rules, now, x.tz || r.tz)) hours++; });
-    box.wait = { hours, company, perDomain: perDom, from: rules.from, to: rules.to }; }
+    const doms = m.day === day ? JSON.parse(m.doms || '{}') : {}, perDom = +rules.perDomain || 0, meta = r.meta || {}; let hours = 0, company = 0; const off = { n: 0, why: '', until: '' };
+    // A day off for the person (a holiday of their country or the winter break) is told apart from plain night hours.
+    const dayOff = (z) => { const w = lib.dayOffWhy(rules, lib.localParts(now, z).day, z); if (!w) return false; off.n++; off.why = off.why || w; const u = lib.nextOpenDay(rules, now, z); if (u > off.until) off.until = u; return true; };
+    (r.queue || []).forEach((id) => { const [z, dom] = String(meta[id] || '|').split('|'); if (dayOff(z || r.tz)) return; if (!lib.inWindow(rules, now, z || r.tz)) hours++; else if (perDom && dom && (doms[dom] || 0) >= perDom) company++; });
+    all.forEach((x) => { if (x.status === 'active' && x.i < x.steps.length && x.due <= now && !dayOff(x.tz || r.tz) && !lib.inWindow(rules, now, x.tz || r.tz)) hours++; });
+    box.wait = { hours, company, off, perDomain: perDom, from: rules.from, to: rules.to }; }
   const order = { replied: 0, error: 1, bounced: 2, active: 3, queued: 4, done: 5, stopped: 6 };
   const rows = all.sort((a, b) => (order[a.status] - order[b.status]) || ((b.sentAt || []).slice(-1)[0] || 0) - ((a.sentAt || []).slice(-1)[0] || 0)).slice(0, 300)
     .map((x) => ({ to: x.to, name: x.name, variant: x.variant, sent: x.i, of: x.steps.length, status: x.status, tz: x.tz || '', kind: x.kind || '', next: x.status === 'active' && x.i < x.steps.length ? x.due : 0, err: x.err || '' }));
@@ -530,6 +535,44 @@ async function tickBody() {
 // ---------- The bridge to Claude ----------
 // bridge is the address Claude connects to as a custom connector (MCP). It is public on the network, like any web
 // address, but answers only to a personal VECTOR key. bridgeKey lets the super admin create, see and switch off that key.
+// ---------- The criterion check run by the server ----------
+// The program checks companies from the open browser tab; Claude (through the bridge) cannot keep a tab open, so it leaves a job
+// here and this function works through it: a few companies per minute, results written straight into the people of the campaign.
+const hostOf = (w) => String(w || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split(/[/?#]/)[0];
+const coKeyOfLead = (l) => hostOf((l.f || {}).website) || ((l.f || {}).company ? 'name:' + String(l.f.company).trim().toLowerCase() : '');
+async function checkBody(keys, budgetMs) {
+  const t0 = Date.now(), jobs = await db().collection('jobs').where('status', '==', 'run').limit(5).get();
+  for (const jd of jobs.docs) {
+    if (Date.now() - t0 > budgetMs) break;
+    const job = jd.data(), now = Date.now(); if (job.lease && job.lease > now) continue;
+    await jd.ref.update({ lease: now + 240000 });
+    try {
+      const crit = String(job.crit || ''), leads = (await db().collection('leads').where('cid', '==', job.cid).get()).docs.map((x) => ({ ref: x.ref, d: x.data() }));
+      const fresh = (l) => l.chk && l.chk.c === crit && !/failed|search:/i.test(l.chk.ev || '');
+      const put = async (key, r) => { for (const l of leads) if (coKeyOfLead(l.d) === key) { const chk = { s: r.s, ev: r.ev || '', proj: r.proj || '', url: r.url || '', by: r.by || '', c: crit }, tags = (l.d.tags || []).filter((x) => x !== job.tag); if (job.tag && r.s === 'yes') tags.push(job.tag); l.d.chk = chk; l.d.tags = tags; await l.ref.update({ chk, tags }); } };
+      // What another campaign already learned about a company under the same criterion is reused, not asked again.
+      const known = {}; (await db().collection('leads').where('chk.c', '==', crit).get()).docs.forEach((x) => { const d = x.data(); if (d.cid !== job.cid && d.chk && (d.chk.s === 'yes' || d.chk.s === 'no') && !known[coKeyOfLead(d)]) known[coKeyOfLead(d)] = d.chk; });
+      const queue = [], seen = {}; let noKey = 0;
+      for (const l of leads) { const key = coKeyOfLead(l.d); if (!key) { noKey++; continue; } if (seen[key] || fresh(l.d)) { seen[key] = 1; continue; } seen[key] = 1; if (known[key]) await put(key, known[key]); else queue.push({ key, website: (l.d.f || {}).website || '', company: (l.d.f || {}).company || '' }); }
+      const total = Object.keys(seen).length; let err = '';
+      while (queue.length && !err && Date.now() - t0 < budgetMs) {
+        const wave = queue.splice(0, 5);
+        await Promise.all(wave.map(async (j) => {
+          try { await countUse(job.uid, 'r', lib.LIMITS.researchPerUserPerDay); } catch (e) { err = e.message; queue.unshift(j); return; }
+          const r = await lib.research(fetch, keys, { website: j.website, company: j.company, criterion: crit, terms: job.terms || [] }).catch((e) => ({ s: 'unsure', ev: ('The check failed: ' + e.message).slice(0, 240) }));
+          await put(j.key, r);
+        }));
+        await jd.ref.update({ done: total - queue.length, total, lease: Date.now() + 240000 });
+      }
+      await jd.ref.update({ status: err ? 'stopped' : queue.length ? 'run' : 'done', err: err.slice(0, 200), done: total - queue.length, total, noKey, lease: 0, updatedAt: Date.now() });
+    } catch (e) { console.error('criterion job failed', jd.id, e.message); await jd.ref.update({ lease: 0, err: String(e.message).slice(0, 200), tries: (job.tries || 0) + 1, status: (job.tries || 0) >= 4 ? 'stopped' : 'run' }); }
+  }
+}
+exports.checkBody = checkBody;
+exports.checker = onSchedule({ schedule: 'every 1 minutes', secrets: [ANTHROPIC_API_KEY, OPENAI_API_KEY], timeoutSeconds: 300, memory: '512MiB', maxInstances: 1 }, async () => {
+  await checkBody({ claude: ANTHROPIC_API_KEY.value().trim(), gpt: OPENAI_API_KEY.value().trim() }, 50000);
+});
+
 const bridge = require('./bridge')({ db, lib, fetchFn: (...a) => fetch(...a), calls: { start: startHandler, stop: stopHandler, convo: convoHandler, countUse } });
 exports.bridge = onRequest({ timeoutSeconds: 120, memory: '512MiB', invoker: 'public', maxInstances: 5 }, (req, res) => bridge.handle(req, res).catch((e) => { console.error('bridge crashed', e.message); if (!res.headersSent) res.status(500).json({ jsonrpc: '2.0', id: null, error: { code: -32603, message: 'Internal error.' } }); }));
 

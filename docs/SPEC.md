@@ -354,3 +354,19 @@ picture of an uploaded HTML file (the code is not shown; the plain-text version 
 signature has a name, a note on what it is for, and its footer. `sigDef` names the default signature of a mailbox; a
 card without a choice (seq.sigId absent) uses it. People choose the mailbox and the signature in the card (step
 Sending), where the notes are shown; Claude reads the notes through the bridge (what_it_is_for) and chooses by them.
+
+3 Dec 2026.
+Days off. Nothing goes to a person on a public holiday of their country or in the winter break (default 18 Dec - 2 Jan,
+editable in the sending rules as day.month; countries where late December is working time are exempt). The country is
+taken from the recipient's time zone. Public holidays are built into the server for the US, Canada, the UK, Ireland, most
+of the EU, the Nordics, the Baltics, Australia, New Zealand, Mexico and Brazil; other countries get New Year, Easter and
+Christmas. A reminder that falls on such a day moves to a working day after it, and after a long break reminders are
+spread over three working days. Rule "Skip holidays" (send.holidays), on by default. The campaign card says how many
+people wait and until when.
+Latin-only guard. A campaign whose letters are not in a Cyrillic language does not start while the sender name (or, when
+the mailbox has none, the Google account name), the chosen signature or its footer contains Cyrillic; the message names
+which. {{myName}} in letters is the sender name of the mailbox.
+Criterion check by the server. update_card(check_criterion: true) through the bridge leaves a job (jobs/{cardId}); the
+scheduled function `checker` (every minute) checks about five companies at a time with the same research as the
+program, writes chk and the tag into every person of the company and reuses answers other campaigns got under the same
+criterion. get_card shows criterion_check (state, companies checked / total).

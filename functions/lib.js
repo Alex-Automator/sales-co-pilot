@@ -309,6 +309,14 @@ const sigsOf = (box) => [{ id: '', label: (box && box.sigLabel) || '', note: (bo
 // signature has none). On by default whenever there is a text; a card can switch it off (optOut false) or back on.
 const footOf = (sg, v, card) => { const text = (sg && sg.foot) || ((v && v.opt && v.opt.on && v.opt.text) || ''); return (card && card.optOut != null ? !!card.optOut : !!text) ? text : ''; };
 const sigPick = (box, id) => { const all = sigsOf(box), want = id == null ? String((box && box.sigDef) || '') : String(id); return all.find((x) => x.id === want) || all.find((x) => x.id === String((box && box.sigDef) || '')) || all[0]; };
+// A letter in English (or another Latin-script language) must not carry a sender name or a signature in Cyrillic.
+// Returns what is wrong, in the order sender name, signature, footer; empty when all is fine or the letters are in a Cyrillic language.
+const CYR = /[\u0400-\u04FF]/, CYR_LANGS = ['uk', 'ru', 'bg', 'be', 'sr', 'mk', 'kk'];
+function cyrillicIn({ lang, fromName, sig, sigHtml, foot }) {
+  if (CYR_LANGS.includes(String(lang || 'en').toLowerCase())) return [];
+  const html = String(sigHtml || '').replace(/<[^>]+>/g, ' ');
+  return [CYR.test(fromName || '') && 'sender name', (CYR.test(sig || '') || CYR.test(html)) && 'signature', CYR.test(foot || '') && 'footer'].filter(Boolean);
+}
 // A letter in the form Gmail accepts: plain text, or plain text plus an HTML version when the mailbox has an HTML signature.
 // body is the letter itself; sig is the plain signature (and opt-out line); sigHtml replaces sig in the HTML version.
 function rawMail({ from, fromName, to, subject, body, sig, sigHtml, foot, replyTo }) {
@@ -565,8 +573,63 @@ function localParts(ms, tz) {
   const p = {}; new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', weekday: 'short' }).formatToParts(new Date(ms)).forEach((x) => { p[x.type] = x.value; });
   return { day: `${p.year}-${p.month}-${p.day}`, hour: +p.hour, minute: +p.minute, mins: +p.hour * 60 + +p.minute, weekend: p.weekday === 'Sat' || p.weekday === 'Sun' };
 }
+// ---------- Days when nobody reads cold letters ----------
+// The country is taken from the recipient's time zone (the same estimate that picks their working hours).
+const ZONE_CC = (() => { const m = {}; Object.keys(ZONES).forEach((cc) => { if (!m[ZONES[cc]]) m[ZONES[cc]] = cc === 'uk' ? 'gb' : cc; }); Object.values(US_STATE).forEach((z) => { m[z] = 'us'; }); Object.values(CA_PROV).forEach((z) => { m[z] = 'ca'; }); return m; })();
+const ccOfZone = (tz) => ZONE_CC[tz] || '';
+const easter = (y) => { const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451), mo = Math.floor((h + l - 7 * m + 114) / 31), da = ((h + l - 7 * m + 114) % 31) + 1; return Date.UTC(y, mo - 1, da); };
+const md = (ms) => new Date(ms).toISOString().slice(5, 10);
+// nth(y, month, weekday, n): the n-th weekday of a month (n = -1: the last one); weekday 0 = Sunday.
+const nth = (y, mo, wd, n) => { if (n > 0) { const first = new Date(Date.UTC(y, mo - 1, 1)).getUTCDay(); return Date.UTC(y, mo - 1, 1 + ((wd - first + 7) % 7) + 7 * (n - 1)); } const last = new Date(Date.UTC(y, mo, 0)), back = (last.getUTCDay() - wd + 7) % 7; return Date.UTC(y, mo - 1, last.getUTCDate() - back); };
+const EU = ['01-01', '05-01', '12-24', '12-25', '12-26', '12-31', 'E-2', 'E+1'];
+// Fixed dates as MM-DD; E+n: days from Easter Sunday; N:month:weekday:n — the n-th weekday of a month (-1 = last); +1 after it: the next day.
+const HOLIDAYS = {
+  us: ['01-01', 'N:1:1:3', 'N:2:1:3', 'N:5:1:-1', '06-19', '07-04', 'N:9:1:1', 'N:11:4:4', 'N:11:4:4+1', '12-24', '12-25', '12-31'],
+  ca: ['01-01', 'E-2', 'VIC', '07-01', 'N:8:1:1', 'N:9:1:1', 'N:10:1:2', '12-24', '12-25', '12-26', '12-31'],
+  gb: ['01-01', 'E-2', 'E+1', 'N:5:1:1', 'N:5:1:-1', 'N:8:1:-1', '12-24', '12-25', '12-26', '12-31'],
+  ie: ['01-01', '03-17', 'E-2', 'E+1', 'N:5:1:1', 'N:6:1:1', 'N:8:1:1', 'N:10:1:-1', '12-24', '12-25', '12-26', '12-31'],
+  es: EU.concat(['01-06', 'E-3', '08-15', '10-12', '11-01', '12-06', '12-08']), pt: EU.concat(['04-25', '06-10', '08-15', '10-05', '11-01', '12-01', '12-08']),
+  fr: EU.concat(['05-08', 'E+39', 'E+50', '07-14', '08-15', '11-01', '11-11']), it: EU.concat(['01-06', '04-25', '06-02', '08-15', '11-01', '12-08']),
+  de: EU.concat(['E+39', 'E+50', '10-03']), at: EU.concat(['01-06', 'E+39', 'E+50', 'E+60', '08-15', '10-26', '11-01', '12-08']), ch: EU.concat(['E+39', 'E+50', '08-01']),
+  nl: EU.concat(['04-27', 'E+39', 'E+50']), be: EU.concat(['E+39', 'E+50', '07-21', '08-15', '11-01', '11-11']), lu: EU.concat(['E+39', 'E+50', '06-23', '08-15', '11-01']),
+  pl: EU.concat(['01-06', '05-03', 'E+60', '08-15', '11-01', '11-11']), cz: EU.concat(['05-08', '07-05', '07-06', '09-28', '10-28', '11-17']),
+  se: EU.concat(['01-06', 'E+39', '06-06', 'MIDS']), fi: EU.concat(['01-06', 'E+39', 'MIDS', '12-06']), no: EU.concat(['E-3', 'E+39', 'E+50', '05-17']), dk: EU.concat(['E-3', 'E+39', 'E+50', '06-05']), is: EU.concat(['E-3', 'E+39', 'E+50', '06-17']),
+  ee: EU.concat(['02-24', '06-23', '06-24', '08-20']), lv: EU.concat(['05-04', '06-23', '06-24', '11-18']), lt: EU.concat(['02-16', '03-11', '06-24', '07-06', '08-15', '11-01']),
+  au: ['01-01', '01-26', 'E-2', 'E+1', '04-25', '12-24', '12-25', '12-26', '12-31'], nz: ['01-01', '01-02', '02-06', 'E-2', 'E+1', '04-25', '12-24', '12-25', '12-26', '12-31'],
+  mx: ['01-01', 'E-3', 'E-2', '05-01', '09-16', '12-24', '12-25', '12-31'], br: ['01-01', 'E-2', '04-21', '05-01', '09-07', '11-15', '12-24', '12-25', '12-31'],
+};
+// Countries where late December is ordinary working time: no winter break and no Christmas there.
+const NO_XMAS = ['ae', 'sa', 'qa', 'kw', 'bh', 'om', 'il', 'tr', 'eg', 'in', 'cn', 'jp', 'kr', 'sg', 'th', 'vn', 'my', 'id', 'pk'];
+// Where a holiday that falls on a weekend is taken on the nearest working day.
+const OBSERVED = ['us', 'ca', 'gb', 'ie', 'au', 'nz'];
+const holidaySets = {};
+function holidaysOf(cc, y) {
+  const key = cc + y; if (holidaySets[key]) return holidaySets[key];
+  const list = HOLIDAYS[cc] || (NO_XMAS.includes(cc) ? ['01-01'] : ['01-01', '12-24', '12-25', '12-26', '12-31', 'E-2', 'E+1']), e = easter(y), out = {};
+  list.forEach((x) => {
+    let m;
+    if (/^\d\d-\d\d$/.test(x)) { out[x] = 1; if (OBSERVED.includes(cc)) { const wd = new Date(Date.UTC(y, +x.slice(0, 2) - 1, +x.slice(3))).getUTCDay(), t = Date.UTC(y, +x.slice(0, 2) - 1, +x.slice(3)); if (wd === 0) out[md(t + 86400000)] = 1; if (wd === 6) out[md(t - 86400000)] = 1; } }
+    else if ((m = x.match(/^E([+-]\d+)$/))) out[md(e + +m[1] * 86400000)] = 1;
+    else if ((m = x.match(/^N:(\d+):(\d):(-?\d)(\+1)?$/))) out[md(nth(y, +m[1], +m[2], +m[3]) + (m[4] ? 86400000 : 0))] = 1;
+    else if (x === 'VIC') { const d = new Date(Date.UTC(y, 4, 24)); out[md(d.getTime() - ((d.getUTCDay() + 6) % 7) * 86400000)] = 1; } // the Monday before 25 May
+    else if (x === 'MIDS') { const d = new Date(Date.UTC(y, 5, 19)); out[md(d.getTime() + ((5 - d.getUTCDay() + 7) % 7) * 86400000)] = 1; } // Midsummer Eve: the Friday of 19-25 June
+  });
+  return (holidaySets[key] = out);
+}
+const WINTER = { from: '12-18', to: '01-02' };
+const mdOk = (x, dflt) => (/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(String(x || '')) ? x : dflt);
+// Why this local day is a day off for the recipient: 'winter', 'holiday', or '' for an ordinary day. rules.holidays === false switches it off.
+function dayOffWhy(rules, day, tz) {
+  if (!rules || rules.holidays === false) return '';
+  const cc = ccOfZone(tz), mmdd = day.slice(5), from = mdOk(rules.winterFrom, WINTER.from), to = mdOk(rules.winterTo, WINTER.to);
+  if (!NO_XMAS.includes(cc) && (from <= to ? mmdd >= from && mmdd <= to : mmdd >= from || mmdd <= to)) return 'winter';
+  return holidaysOf(cc, +day.slice(0, 4))[mmdd] ? 'holiday' : '';
+}
+// The first day (YYYY-MM-DD, local) from now on which letters may go to this time zone.
+function nextOpenDay(rules, ms, tz) { let t = ms; for (let i = 0; i < 60; i++, t += 86400000) { const p = localParts(t, tz); if (!(rules.workdays && p.weekend) && !dayOffWhy(rules, p.day, tz)) return p.day; } return ''; }
+// Whether a letter may go now: a working day (not a weekend, not a holiday of the recipient's country, not the winter break) and working hours.
 // offMin moves the start of the working day later by that many minutes (a mailbox does not start on the dot every morning).
-function inWindow(rules, ms, tz, offMin) { const p = localParts(ms, tz); if (rules.workdays && p.weekend) return false; return p.mins >= (+rules.from || 0) * 60 + (+offMin || 0) && p.hour < (+rules.to || 24); }
+function inWindow(rules, ms, tz, offMin) { const p = localParts(ms, tz); if (rules.workdays && p.weekend) return false; if (dayOffWhy(rules, p.day, tz)) return false; return p.mins >= (+rules.from || 0) * 60 + (+offMin || 0) && p.hour < (+rules.to || 24); }
 
 // ---------- Sending like a person, not like a timer ----------
 // All randomness comes through here, so that tests can replay a schedule.
@@ -588,7 +651,10 @@ function nextNewAt(rules, now, tz, leftToday) {
 // A reminder is due on its day at some moment of the working day, not at the very minute the first letter went.
 function reminderAt(rules, exact, tz) {
   if (!human(rules)) return exact;
-  let t = exact; for (let i = 0; i < 3 && rules.workdays && localParts(t, tz).weekend; i++) t += 86400000;
+  // Moves off weekends and days off. After a long break the reminders do not all land on the first morning: they are spread over three working days.
+  const closed = (t) => { const p = localParts(t, tz); return (rules.workdays && p.weekend) || !!dayOffWhy(rules, p.day, tz); };
+  let t = exact, skipped = 0; while (skipped < 40 && closed(t)) { t += 86400000; skipped++; }
+  if (skipped > 3) for (let extra = Math.floor(chance.rnd() * 3); extra > 0; extra--) { t += 86400000; for (let g = 0; g < 10 && closed(t); g++) t += 86400000; }
   const a = (+rules.from || 0) * 60 + 10, b = Math.max(a + 30, (+rules.to || 24) * 60 - 20), want = Math.round(a + chance.rnd() * (b - a));
   return t + (want - localParts(t, tz).mins) * 60000;
 }
@@ -610,4 +676,4 @@ async function sendStep(fetchFn, tokens, d, run, now, rules) {
   return out;
 }
 
-module.exports = { sigsOf, sigPick, footOf, chance, human, dayPlan, nextNewAt, reminderAt, sleep, assignVariants, mailSearch, mailThread, tzOf, companyDomain, isAutoReply, replyKind, sentSince, nextCheck, convo, reply, replyPrompt, unquote, mailText, READ, SEND, wroteBack, sendState, emptyVars, rawMail, sendMail, MAILER, mailToken, planRun, sendStep, threadState, tokenFor, localParts, inWindow, capFor, gapFor, watchPlan, UNIT, FAR, MODELS, LIMITS, brief, draftPrompt, polishPrompt, reviewPrompt, revisePrompt, parseJson, run, research, criterion, find, emailsOf, safeUrl, pageText, pageLinks, snippets, termsOf };
+module.exports = { cyrillicIn, nextOpenDay, dayOffWhy, ccOfZone, holidaysOf, WINTER, sigsOf, sigPick, footOf, chance, human, dayPlan, nextNewAt, reminderAt, sleep, assignVariants, mailSearch, mailThread, tzOf, companyDomain, isAutoReply, replyKind, sentSince, nextCheck, convo, reply, replyPrompt, unquote, mailText, READ, SEND, wroteBack, sendState, emptyVars, rawMail, sendMail, MAILER, mailToken, planRun, sendStep, threadState, tokenFor, localParts, inWindow, capFor, gapFor, watchPlan, UNIT, FAR, MODELS, LIMITS, brief, draftPrompt, polishPrompt, reviewPrompt, revisePrompt, parseJson, run, research, criterion, find, emailsOf, safeUrl, pageText, pageLinks, snippets, termsOf };

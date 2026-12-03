@@ -405,6 +405,7 @@
     if (/MAIL_READ/.test(m)) return t('runNoRead') + ' ' + m.replace(/.*MAIL_READ\s*/, '');
     if (/EMPTY_FIELDS/.test(m)) return t('runHoles') + ' ' + m.replace(/.*EMPTY_FIELDS\s*/, '').split(',').map((x) => { const [l, f, n] = x.split('|'); return t('runHole').replace('{l}', l).replace('{f}', '{{' + f + '}}').replace('{n}', n); }).join('; ') + '. ' + t('runHolesFix');
     if (/MAIL_ACCESS/.test(m)) return t('runNoAccess') + ' ' + m.replace(/.*MAIL_ACCESS\s*/, '');
+    if (/CYRILLIC/.test(m)) { const [what, box, acc] = m.replace(/.*CYRILLIC\s*/, '').split('|'); return t('runCyr').replace('{w}', what.split(',').map((x) => t('cyr_' + x.replace(' ', ''))).join(', ')).replace('{m}', box) + (acc ? ' ' + t('runCyrAcc') : '') + ' ' + t('runCyrFix'); }
     if (/not approved yet/.test(m)) return t('runNotApproved') + ' ' + m;
     if (/NOT_FOUND|not-found|^internal$/i.test(m)) return t('errDeploy');
     return m;
@@ -419,7 +420,7 @@
     return `<div class="sitebox"><div class="bh">${t('runTitle')} · ${t(live ? 'run_active' : 'run_' + r.run.status)}</div>
       <p class="sitesum"><span>${t('runLetters')}: ${r.letters}</span>${sumRow}</p>${live ? `<p class="sub small">${esc(r.run.from)} · ${t('runToday')}: ${bx.newToday} / ${bx.capToday} · ${why}</p>` : ''}
       ${pz ? `<div class="revbox"><b>${t('runPaused')}</b><small>${t('runPausedWhy').replace('{b}', pz.bounced).replace('{s}', pz.sent).replace('{l}', pz.limit)}</small></div>` : ''}
-      ${live && !pz && wt.hours ? `<p class="sub small">${t('runWaitHours').replace('{n}', wt.hours).replace('{a}', wt.from).replace('{b}', wt.to)}</p>` : ''}${live && !pz && wt.company ? `<p class="sub small warnc">${t('runWaitCo').replace('{n}', wt.company).replace('{k}', wt.perDomain)}</p>` : ''}
+      ${live && !pz && wt.off && wt.off.n ? `<p class="sub small warnc">${t(wt.off.why === 'winter' ? 'runWaitWinter' : 'runWaitHoliday').replace('{n}', wt.off.n).replace('{d}', wt.off.until ? wt.off.until.slice(8) + '.' + wt.off.until.slice(5, 7) : '')}</p>` : ''}${live && !pz && wt.hours ? `<p class="sub small">${t('runWaitHours').replace('{n}', wt.hours).replace('{a}', wt.from).replace('{b}', wt.to)}</p>` : ''}${live && !pz && wt.company ? `<p class="sub small warnc">${t('runWaitCo').replace('{n}', wt.company).replace('{k}', wt.perDomain)}</p>` : ''}
       ${bx.readErr ? `<div class="revbox"><b>${t('runNoRead')}</b><small>${esc(bx.readErr)}</small></div>` : ''}
       <div class="acts tight">${live ? `<button class="btn ghost sm danger" data-act="runStop">${t('runStopBtn')}</button>` : ''}<button class="link small" data-act="runRefresh">${t('runRefresh')}</button></div>
       <table class="ltable"><tr><th>${t('email')}</th><th>${t('variant')}</th><th>${t('runSent')}</th><th>${t('runState')}</th><th>${t('runNext')}</th><th>${t('runZone')}</th></tr>
@@ -768,7 +769,9 @@
       const custom = Object.keys(RISK[s.level]).some((k) => s[k] !== RISK[s.level][k]);
       const num = (k) => `<input class="in nin" type="number" min="${SEND_LIMITS[k][0]}" max="${SEND_LIMITS[k][1]}" data-send="${k}" value="${+s[k]}" ${dis}>`;
       const row = (label, body) => `<div class="srow"><span class="lt">${label}</span><span class="sv">${body}</span></div>`;
-      const tg = (k) => `<button class="tog" data-act="sendTog" data-k="${k}" ${dis}><span class="sw ${s[k] ? 'on' : ''}"><i></i></span><span>${t('send_' + k)}<small>${t('send_' + k + 'H')}</small></span></button>`;
+      const tg = (k) => `<button class="tog" data-act="sendTog" data-k="${k}" ${dis}><span class="sw ${(k === 'holidays' ? s[k] !== false : s[k]) ? 'on' : ''}"><i></i></span><span>${t('send_' + k)}<small>${t('send_' + k + 'H')}</small></span></button>`;
+      // The winter break is typed as day.month; it is kept as MM-DD.
+      const dm = (k, dflt) => { const v = /^\d\d-\d\d$/.test(s[k] || '') ? s[k] : dflt; return `<input class="in nin" data-sendmd="${k}" value="${v.slice(3)}.${v.slice(0, 2)}" ${dis} title="${t('sendWinterHint')}">`; };
       const lock = (k) => `<div class="tog lock"><span class="sw on"><i></i></span><span>${t(k)}<small>${t('sendLocked')}</small></span></div>`;
       const sum = t('sendSum').replace('{start}', s.start).replace('{step}', s.step).replace('{cap}', s.cap).replace('{a}', s.gapMin).replace('{b}', s.gapMax);
       return `<div class="overlay" data-act="closeBg"><div class="modal one" role="dialog"><button class="mclose" data-act="closeAny" aria-label="Close">×</button><div class="mleft">
@@ -780,7 +783,7 @@
         ${row(t('sendStart'), num('start'))}${row(t('sendStep'), '+ ' + num('step'))}${row(t('sendCap'), num('cap'))}${row(t('sendGap'), num('gapMin') + ' – ' + num('gapMax'))}
         ${row(t('sendDomain'), num('perDomain'))}${row(t('sendBounce'), num('bounce') + ' %')}
         <div class="bh sp2">${t('sendWhen')}</div>
-        ${row(t('sendHours'), num('from') + ' – ' + num('to'))}${tg('workdays')}
+        ${row(t('sendHours'), num('from') + ' – ' + num('to'))}${tg('workdays')}${tg('holidays')}${s.holidays !== false ? row(t('sendWinter'), dm('winterFrom', '12-18') + ' – ' + dm('winterTo', '01-02')) : ''}
         <div class="bh sp2">${t('sendHow')}</div>${tg('coldSecondary')}${tg('noTrack')}
         <div class="bh sp2">${t('sendAlways')}</div>${lock('lockHuman')}${lock('lockApprove')}${lock('lockReply')}${lock('lockBounce')}${lock('lockStop')}
         <p class="sub small">${t('seqNote')}</p><div class="acts"><button class="btn sm" data-act="closeEdit">${t('close')}</button></div></div></div></div>`;
@@ -1089,7 +1092,7 @@
     seqTabDel() { const s = seqOf(cur()), k = curVar(s); if (k === 'A') return; delete s.alt[k]; ui.var = 'A'; ui.prev = -1; commit(); },
     seqDel(d) { stepsOf(cur()).splice(+d.i, 1); ui.prev = -1; commit(); },
     sendOpen() { ui.edit = { kind: 'send' }; ui.menu = null; render(); },
-    sendTog(d) { S.send[d.k] = !S.send[d.k]; commit(); },
+    sendTog(d) { S.send[d.k] = d.k === 'holidays' ? S.send.holidays === false : !S.send[d.k]; commit(); },
     toneToggle(d) { const s = curParam().s; s.tones = s.tones || []; const i = s.tones.indexOf(d.v); if (i < 0) s.tones.push(d.v); else s.tones.splice(i, 1); commit(); },
     vecOpt() { const v = S.vectors.find((x) => x.id === ui.edit.id); v.opt = { on: false, text: '' }; commit(); },
     mbFootSample(d) { const it = curParam(), m = it.s.mailboxes[+d.i], x = sgT(m, d.j), tx = OPT_TEXT + '\n' + it.name; if (d.j === undefined || d.j === '') { m.sigFoot = tx; delete m.foot; } else x.foot = tx; commit(); },
@@ -1345,6 +1348,7 @@
     if (el.hasAttribute('data-sequnit') && c) { seqOf(c).unit = el.value; commit(); return; }
     // The slider loads a ready set of limits; each number can then be changed, but never past the red zone.
     if (el.hasAttribute('data-sendlevel')) { S.send.level = +el.value; Object.assign(S.send, RISK[S.send.level]); commit(); return; }
+    if (el.dataset.sendmd) { const m = el.value.trim().match(/^(\d{1,2})[.\/\- ](\d{1,2})$/); if (m && +m[1] >= 1 && +m[1] <= 31 && +m[2] >= 1 && +m[2] <= 12) S.send[el.dataset.sendmd] = String(+m[2]).padStart(2, '0') + '-' + String(+m[1]).padStart(2, '0'); commit(); return; }
     if (el.dataset.send) {
       const k = el.dataset.send, lim = SEND_LIMITS[k], s = S.send; s[k] = Math.min(lim[1], Math.max(lim[0], Math.round(+el.value) || lim[0]));
       if (s.start > s.cap) s.start = s.cap; if (s.gapMax <= s.gapMin) s.gapMax = s.gapMin + 1; if (s.to <= s.from) s.to = Math.min(24, s.from + 1);
