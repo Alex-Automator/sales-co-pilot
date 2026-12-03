@@ -148,7 +148,7 @@
         ${CLOUD ? mi('usersOpen', t('setUsers'), '', au.role !== 'admin') : mi('', t('setUsers'), later(2), 1)}${mi('sendOpen', t('setSend'))}${mi('', t('setAI'), later(4), 1)}${CLOUD ? '' : `<hr>${mi('reset', t('reset'))}`}<div class="ver">${t('version')} ${VERSION}</div></div></div>
       <nav>${tabs}</nav><div class="crumb" title="${crumb}">${crumb}</div>
       <div class="right"><button class="aibtn ${ui.ai ? 'on' : ''}" data-act="aiToggle">${svg(UI_ICONS.spark)}<span>${t('aiHelper')}</span></button><button class="userbtn" data-act="userMenu"><span class="un"><b>${esc(u.name)}</b><small>${esc(u.email)}</small></span><span class="ava">${ava}</span></button>
-        ${ui.menu === 'user' ? `<div class="menu show"><div class="mh">${esc(u.email)}${CLOUD ? ' · ' + (au.super ? t('acc_super') : t('acc_' + au.role)) : ''}</div>${CLOUD ? '' : mi('editProfile', t('myProfile'))}${mi('lang', t('setLanguage'), langX)}<hr>${CLOUD ? mi('signOut', t('signOut')) : mi('', t('signOut'), later(2), 1)}</div>` : ''}</div></header>`;
+        ${ui.menu === 'user' ? `<div class="menu show"><div class="mh">${esc(u.email)}${CLOUD ? ' · ' + (au.super ? t('acc_super') : t('acc_' + au.role)) : ''}</div>${mi('editProfile', t('myProfile'))}${mi('lang', t('setLanguage'), langX)}<hr>${CLOUD ? mi('signOut', t('signOut')) : mi('', t('signOut'), later(2), 1)}</div>` : ''}</div></header>`;
   }
 
   function chevron(v, opts) {
@@ -790,12 +790,15 @@
     }
     if (e.kind === 'profile') {
       const u = S.user;
-      left = `<div class="bh">${t('profile')}</div><div class="imgrow"><div class="photo" tabindex="0" data-photo>${u.photo ? `<img src="${u.photo}" alt="">` : esc(initials(u.name))}</div>
+      // With the cloud the photo and the address come from the Google account; the name is the person's to write (letters use it when a mailbox has no sender name).
+      if (CLOUD) left = `<div class="bh">${t('profile')}</div><label class="fl"><span>${t('name')}</span><input class="in big" data-u="name" value="${esc(u.name)}"></label><p class="sub small">${t('profNameHint')}</p>
+        <label class="fl"><span>${t('email')}</span><input class="in" value="${esc(u.email)}" disabled></label>`;
+      else left = `<div class="bh">${t('profile')}</div><div class="imgrow"><div class="photo" tabindex="0" data-photo>${u.photo ? `<img src="${u.photo}" alt="">` : esc(initials(u.name))}</div>
           <div><label class="btn ghost sm filebtn">${t('uploadImage')}<input type="file" accept="image/*" data-file hidden></label>
           ${u.photo ? ` <button class="btn ghost sm" data-act="rmUserPhoto">${t('removeImage')}</button>` : ''}<p class="sub small">${t('photoHint')}</p></div></div>
         <label class="fl"><span>${t('name')}</span><input class="in big" data-u="name" value="${esc(u.name)}"></label>
         <label class="fl"><span>${t('email')}</span><input class="in" data-u="email" value="${esc(u.email)}"></label>`;
-      right = `<div class="box"><div class="bh">${t('role')}</div><b>${t('admin')}</b></div><div class="box"><p class="sub">${t('profileNote')}</p></div>
+      right = `<div class="box"><div class="bh">${t('role')}</div><b>${CLOUD ? (au.super ? t('acc_super') : t('acc_' + au.role)) : t('admin')}</b></div>${CLOUD ? '' : `<div class="box"><p class="sub">${t('profileNote')}</p></div>`}
         <div class="acts"><button class="btn sm" data-act="closeEdit">${t('close')}</button></div>`;
     } else if (e.kind === 'param') {
       const it = item(e.zone, e.id); if (!it) return '';
@@ -1307,7 +1310,7 @@
       save(); return;
     }
     if (el.hasAttribute('data-cq')) { ui.cq = el.value; const pos = el.selectionStart; render(); const n = document.querySelector('[data-cq]'); n.focus(); n.setSelectionRange(pos, pos); return; }
-    if (el.dataset.u) { S.user[el.dataset.u] = el.value; save(); return; }
+    if (el.dataset.u) { S.user[el.dataset.u] = el.value; if (CLOUD && el.dataset.u === 'name') { clearTimeout(ui.nameT); const v = el.value.trim(); ui.nameT = setTimeout(() => { if (v) Cloud.setName(v); }, 700); } save(); return; }
     if (el.dataset.lgname) { legendOf(el.dataset.lgname).label = el.value; save(); return; }
     if (el.dataset.lgcolor) { legendOf(el.dataset.lgcolor).color = el.value; save(); return; }
     if (p && el.dataset.mbsiglabel) { const m = p.s.mailboxes[+el.dataset.mbsiglabel], v = el.value.slice(0, 30); if (el.dataset.j) m.more[+el.dataset.j].label = v; else m.sigLabel = v; save(); return; }

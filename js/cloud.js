@@ -113,6 +113,7 @@ const Cloud = (function () {
     init, schedule, flush,
     signIn() { auth.signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch((e) => hooks.auth({ status: 'out', err: e.message })); },
     signOut() { flush(); auth.signOut(); },
+    setName(n) { const u = auth.currentUser; if (u) db.collection('users').doc(u.uid).update({ name: String(n).slice(0, 80) }).catch(fail); },
     setRole(uid, r) { db.collection('users').doc(uid).update({ role: r }).catch(fail); },
     setGuard(uid, list) { db.collection('guards').doc(uid).set({ list }).catch(fail); },
     // Who already works with this contact (a user id), or null. Reads one marker by its exact id; markers cannot be listed.
