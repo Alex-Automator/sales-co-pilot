@@ -348,8 +348,10 @@
       <div class="acts tight">${ui.site ? `<span class="sub small">${t('siteRun')} ${ui.site.done} / ${ui.site.total}</span><button class="btn ghost sm" data-act="siteStop">${t('stop')}</button>`
         : `<button class="btn sm" data-act="siteGo" ${CLOUD && crit.trim() && all.length ? '' : 'disabled'} title="${CLOUD ? '' : t('aiDemoOnly')}">${t(todo ? 'siteGo' : 'siteAgain')}${todo ? ` (${todo})` : ''}</button>
           <button class="link small" data-act="critAi" ${CLOUD ? '' : 'disabled'} title="${CLOUD ? '' : t('aiDemoOnly')}">${t('critAi')}</button>${k.own ? `<button class="link small" data-act="critAgain">${t('critAgain')}</button>` : ''}`}</div>
-      ${todo && !ui.site ? `<p class="sub small">${t('critCost').replace('{n}', cos).replace('{usd}', Math.max(1, Math.ceil(cos * 0.05)))}</p>` : ''}`}
-      ${all.length ? `<div class="vtabs rfs">${chip('all', t('all'), all.length)}${chip('yes', t('site_yes'), n.yes)}${chip('unsure', t('site_unsure'), n.unsure)}${chip('no', t('site_no'), n.no)}${todo ? chip('todo', t('site_todo'), todo) : ''}${off ? chip('off', t('siteOff'), off) : ''}</div>
+      ${todo && !ui.site ? `<p class="sub small">${t('critCost').replace('{n}', cos).replace('{usd}', Math.max(1, Math.ceil(cos * 0.02)))}</p>` : ''}`}
+      ${all.length ? `<div class="rfrow"><span class="rfl" title="${t('rfLettersHint')}">${t('rfLetters')}</span>${chip('all', t('rfLoaded'), all.length)}<i>=</i>${chip('in', t('stWillGet'), all.filter(sendable).length)}<i>+</i>${chip('off', t('siteOff'), all.length - all.filter(sendable).length)}</div>
+        <div class="rfrow"><span class="rfl" title="${t('rfCheckHint')}">${t('rfCheck')}</span>${chip('yes', t('site_yes'), n.yes)}${chip('unsure', t('site_unsure'), n.unsure)}${chip('no', t('site_no'), n.no)}${todo ? chip('todo', t('site_todo'), todo) : ''}</div>
+        <p class="sub small">${t('rfNote')}</p>
         <div class="acts tight">${noIn && !ui.site ? `<button class="btn ghost sm" data-act="siteDrop">${t('siteDrop')} (${noIn})</button>` : ''}${off ? `<button class="link small" data-act="siteBack">${t('siteBack')}</button>` : ''}
           <span class="grow"></span><button class="btn sm" data-act="listOk">${t('listOk')} →</button></div>` : ''}</div>`;
   }
@@ -358,7 +360,7 @@
   function vRecipients(c) {
     const all = S.leads.filter((l) => l.cid === c.id), q = ui.lq.trim().toLowerCase(), crit = critOf(c), rf = ui.rf || 'all';
     const list = all.filter((l) => !q || [leadName(l), l.f.company, l.f.email, l.f.jobTitle, (l.tags || []).join(' ')].join(' ').toLowerCase().includes(q))
-      .filter((l) => rf === 'all' || (rf === 'off' ? l.off : rf === 'todo' ? !chkOf(l, crit) : (chkOf(l, crit) || {}).s === rf));
+      .filter((l) => rf === 'all' || (rf === 'off' ? !sendable(l) : rf === 'in' ? sendable(l) : rf === 'todo' ? !chkOf(l, crit) : (chkOf(l, crit) || {}).s === rf));
     // Which variant of the letters each person gets (shown when the campaign has more than one).
     const sq = seqOf(c), vlist = varsOf(sq), multi = vlist.length > 1, vmap = multi ? variantMap(sq, all.filter(sendable)) : {};
     const rows = list.slice(0, 200).map((l) => `<tr class="${l.off ? 'off' : ''}"><td>${esc(l.f.company || '')}</td><td>${esc([l.f.firstName, l.f.lastName].filter(Boolean).join(' ') || '—')}${l.f.jobTitle ? `<small class="ev">${esc(l.f.jobTitle)}</small>` : ''}</td>
