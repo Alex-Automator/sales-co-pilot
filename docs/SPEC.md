@@ -382,3 +382,7 @@ expected last letter with limits, weekends and holidays counted), Result (real r
 interested / not now / no / not sorted, meetings, automatic answers apart, not delivered) and Variants. What a reply
 was (card.replyCat) is chosen on the contact card of the person, or set by Claude with update_card(reply_was) after it
 read the conversation. Still to build from section 19: the statistics page in Widgets and the journal.
+Letters step (3 Dec 2026). The screen keeps its scroll position when it is redrawn on the same screen and tab (new data
+from the server no longer throws the card back to the top). Buttons under a letter: "Make a letter from my text" (the
+person types roughly, in any language; AI returns the finished letter with fields and brackets; "Return my text" undoes
+it), "Write from the topic" / "Write a reminder", "Second opinion" (the other AI as a critic), "Preview" with an arrow.

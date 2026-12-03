@@ -330,7 +330,7 @@
         if (r.need) { s2.need = r.need; commit(); return; }
         s2.need = null;
         if (op === 'review') { s2.review = { ok: !!r.ok, issues: r.issues || [], subject: r.subject || '', body: r.body || '', by: r.engine }; if (r.ok && s2.status === 'draft') s2.status = 'reviewed'; }
-        else { s2.subject = i > 0 ? (op === 'draft' ? '' : s2.subject) : r.subject || s2.subject; s2.body = r.body; s2.status = 'draft'; s2.by = r.engine; s2.review = null; }
+        else { s2.mine = op === 'polish' ? { subject: s2.subject || '', body: s2.body || '' } : null; s2.subject = i > 0 ? (op === 'draft' ? '' : s2.subject) : r.subject || s2.subject; s2.body = r.body; s2.status = 'draft'; s2.by = r.engine; s2.review = null; }
         commit();
       }, (e) => { ui.busy = ''; ui.err = aiWhy(e); ui.errAi = true; render(); throw e; });
   }
@@ -626,7 +626,7 @@
       ${seq.lang !== 'en' ? `<p class="sub small">${t('langNote').replace('{l}', langName(seq.lang))}</p>` : ''}`;
     const done = list.filter((x) => x.status === 'approved').length, smp = Object.assign({}, sampleFor(c), { signature: tailOf(c, v, co, seq.from || primaryMailbox(co)) });
     // AI buttons work only in the real program: the keys live on the server, the demo has none.
-    const aiBtn = (i, op, eng, label, off) => { const me = `${i}|${op}|${eng}`; return `<button class="btn ghost sm" data-act="aiGo" data-i="${i}" data-op="${op}" data-eng="${eng}" ${!CLOUD || ui.busy || off ? 'disabled' : ''} title="${CLOUD ? t('eng_' + eng) : t('aiDemoOnly')}">${ui.busy === me ? t('aiBusy') : label}</button>`; };
+    const aiBtn = (i, op, eng, label, off) => { const me = `${i}|${op}|${eng}`; return `<button class="btn ghost sm" data-act="aiGo" data-i="${i}" data-op="${op}" data-eng="${eng}" ${!CLOUD || ui.busy || off ? 'disabled' : ''} title="${CLOUD ? t('aiHint_' + op) + ' · ' + t('eng_' + eng) : t('aiDemoOnly')}">${ui.busy === me ? t('aiBusy') : label}</button>`; };
     const revBox = (st, i) => { const r = st.review; if (!r) return ''; const diff = r.body && (r.body !== st.body || (r.subject || '') !== (st.subject || ''));
       return `<div class="revbox ${r.ok ? 'ok' : ''}"><b>${t(r.ok ? 'revOk' : 'revFix')} · ${t('eng_' + r.by)}</b>${r.issues && r.issues.length ? `<ul>${r.issues.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
         ${diff ? `<small>${t('revSuggest')}</small>${r.subject ? `<b class="rs">${esc(r.subject)}</b>` : ''}<pre>${esc(r.body)}</pre>` : ''}
@@ -638,10 +638,10 @@
       <input class="in" data-seq="${i}|subject" placeholder="${i ? t('subjectRe').replace('{k}', k) : t('subject')}" value="${esc(st.subject)}">
       <textarea class="in" rows="${i ? 4 : 6}" data-seq="${i}|body" placeholder="${i ? (mode === 'manual' ? t('followPhManual') : t('followPh')) : t('body')}">${esc(st.body)}</textarea>
       <div class="vars">${SEQ_VARS.map((x) => `<button class="chip" data-act="seqVar" data-i="${i}" data-v="${x}">{{${x}}}</button>`).join('')}</div>
-      <div class="acts tight">${mode === 'manual' ? aiBtn(i, 'polish', 'claude', t('polishClaude'), !st.body.trim()) + aiBtn(i, 'polish', 'gpt', t('polishGpt'), !st.body.trim())
-        : aiBtn(i, 'draft', mode, i ? t('aiFollow') : t('aiDraft')) + aiBtn(i, 'review', mode === 'gpt' ? 'claude' : 'gpt', t('aiReview'), !st.body.trim())}
-        <button class="btn ghost sm" data-act="seqPreview" data-i="${i}">${t('preview')}</button>
+      <div class="acts tight">${aiBtn(i, 'polish', mode === 'gpt' ? 'gpt' : 'claude', t('aiFromText'), !st.body.trim())}${mode === 'manual' ? '' : aiBtn(i, 'draft', mode, i ? t('aiFollow') : t('aiDraft'))}${aiBtn(i, 'review', mode === 'gpt' ? 'claude' : 'gpt', t('aiReview'), !st.body.trim())}
+        <button class="btn ghost sm" data-act="seqPreview" data-i="${i}">${t('preview')} ${ui.prev === i ? '▴' : '▾'}</button>
         <button class="btn sm" data-act="seqApprove" data-i="${i}" ${st.status === 'approved' || stepReady(st, i) ? '' : 'disabled'}>${st.status === 'approved' ? t('unapprove') : t('approve')}</button></div>
+      ${st.mine ? `<p class="sub small">${t('mineNote')} <button class="link small" data-act="seqMine" data-i="${i}">${t('mineBack')}</button></p>` : ''}
       <div class="acts tight cmt"><input class="in grow" data-cmt="${i}" placeholder="${t('cmtPh')}" ${CLOUD ? '' : 'disabled'}>${aiBtn(i, 'revise', mode === 'gpt' ? 'gpt' : 'claude', t('cmtGo'), !st.body.trim())}</div>
       ${st.need && st.need.length ? `<div class="revbox"><b>${t('needTitle')}</b><ul>${st.need.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
         <textarea class="in" rows="3" data-needans="${i}" placeholder="${t('needPh')}"></textarea>
@@ -994,8 +994,14 @@
   }
   const typing = () => { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA)$/.test(a.tagName); };
 
+  // The screen is redrawn whole, also when the server sends new data. Whatever the person had scrolled (a card, a list, the page)
+  // stays where it was, as long as they are still on the same screen and tab.
+  const pathOf = (el) => { const p = []; for (let e = el; e && e.id !== 'app' && e.parentElement; e = e.parentElement) p.unshift(Array.prototype.indexOf.call(e.parentElement.children, e)); return p; };
+  const byPath = (p) => { let e = document.getElementById('app'); for (const i of p) { e = e && e.children[i]; if (!e) return null; } return e; };
   function render() {
     if (au.status !== 'in') { document.getElementById('app').innerHTML = vGate(); return; }
+    const place = [S.view, ui.open || '', ui.ctab || '', ui.var || '', ui.edit ? ui.edit.kind + (ui.edit.id || '') : '', ui.ai ? 1 : 0].join('|'), same = place === render.place; render.place = place;
+    const kept = same ? Array.prototype.filter.call(document.querySelectorAll('#app *'), (e) => e.scrollTop > 0).map((e) => [pathOf(e), e.tagName, e.className, e.scrollTop]) : [], pageY = window.scrollY;
     const view = { vector: vVector, board: vBoard, analytics: vWidgets, database: vDatabase }[S.view] || vVector;
     const html = view();
     const oldBoard = document.querySelector('.board'), keepX = oldBoard ? oldBoard.scrollLeft : 0;
@@ -1004,6 +1010,7 @@
       `<footer class="demo">VECTOR ${VERSION}${CLOUD ? ' · ' + esc(S.user.email) : ` · ${t('demo')} · <button class="link" data-act="reset">${t('reset')}</button>`}</footer>`
       + (ui.err ? `<div class="toast"><b>${t(ui.errAi ? 'aiErr' : 'saveErr')}</b><span>${esc(ui.err)}</span><button class="link" data-act="errClose">${t('dismiss')}</button></div>` : '') + vCardModal() + vEditModal() + vAI();
     const nb = document.querySelector('.board'); if (nb && keepX) nb.scrollLeft = keepX;
+    kept.forEach(([p, tag, cls, y]) => { const e = byPath(p); if (e && e.tagName === tag && e.className === cls) e.scrollTop = y; }); if (same && pageY) window.scrollTo(0, pageY);
     const af = document.querySelector('[autofocus]'); if (af) af.focus();
     ui.fresh = null; ui.popped = null;
   }
@@ -1147,6 +1154,7 @@
     needHide(d) { stepsOf(cur())[+d.i].need = null; commit(); },
     seqApply(d) { const st = stepsOf(cur())[+d.i], r = st.review; if (!r) return; st.subject = r.subject; st.body = r.body; st.status = 'reviewed'; st.review = null; commit(); },
     seqRevHide(d) { stepsOf(cur())[+d.i].review = null; commit(); },
+    seqMine(d) { const st = stepsOf(cur())[+d.i]; if (st && st.mine) { st.subject = st.mine.subject; st.body = st.mine.body; st.mine = null; st.status = 'draft'; commit(); } },
     seqPreview(d) { ui.prev = ui.prev === +d.i ? -1 : +d.i; render(); },
     seqVar(d) {
       const st = stepsOf(cur())[+d.i], el = document.querySelector(`[data-seq="${d.i}|body"]`), pos = el ? el.selectionStart : st.body.length;

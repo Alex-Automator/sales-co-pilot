@@ -67,9 +67,13 @@ function draftPrompt(ctx) {
 }
 
 function polishPrompt(ctx) {
-  const system = `You are an editor of B2B outreach letters. The author wrote the letter by hand; keep the author's meaning, structure and voice. Fix grammar, cut filler, make it clearer and shorter where possible. Do not add new claims.\n\n${RULES}`;
-  const user = brief(ctx) + `\nLETTER TO POLISH\nSubject: ${clean(ctx.letter.subject, 300)}\n${clean(ctx.letter.body, 6000)}\n\n`
-    + (ctx.step > 0 ? 'This is a reminder in the same thread; an empty subject is fine.\n' : '') + JSON_LETTER;
+  // The author types what they want to say, roughly and in any language; the result is a finished letter with the fields in place.
+  const system = 'You turn the author\'s rough text into a finished B2B outreach letter. The author may have written it in any language (often Ukrainian or Russian), in fragments and with mistakes. '
+    + 'That text says what THIS letter must say: keep its meaning, the order of its ideas and its ask, and do not add claims the author did not make. Where it disagrees with the brief on wording, the author wins; the brief only supplies facts and what must never be said.\n'
+    + 'Put the fields in: greet with "Hi[[ {{firstName}}]]," ; name the recipient\'s company as {{company}}; when the author refers to a project of the recipient, write it as {{project}} and put the whole sentence that uses it inside [[double square brackets]], because the project is unknown for some people and the sentence is then dropped, so the paragraph must read well without it. '
+    + 'Other fields, only where the author clearly means them: {{lastName}} {{jobTitle}} {{city}} {{myName}}. A link the author gave stays as it is. Short paragraphs with an empty line between them.\n\n' + RULES;
+  const user = brief(ctx) + `\nTHE AUTHOR'S TEXT\nSubject: ${clean(ctx.letter.subject, 300)}\n${clean(ctx.letter.body, 6000)}\n\n`
+    + (ctx.step > 0 ? 'This is a reminder in the same thread; leave the subject empty unless the author wrote one.\n' : 'If the author gave no subject, write one: three to six words, lower-key, no clickbait.\n') + JSON_LETTER;
   return { system, user };
 }
 
