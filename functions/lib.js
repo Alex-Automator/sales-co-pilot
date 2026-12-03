@@ -318,6 +318,8 @@ function cyrillicIn({ lang, fromName, sig, sigHtml, foot }) {
   return [CYR.test(fromName || '') && 'sender name', (CYR.test(sig || '') || CYR.test(html)) && 'signature', CYR.test(foot || '') && 'footer'].filter(Boolean);
 }
 // A letter in the form Gmail accepts: plain text, or plain text plus an HTML version when the mailbox has an HTML signature.
+// An empty line between the letter and the signature. A spacer of fixed height: mail programs treat a bare <br> or a margin differently.
+const SIG_GAP = '<div style="height:22px;line-height:22px;font-size:22px;">&nbsp;</div>';
 // body is the letter itself; sig is the plain signature (and opt-out line); sigHtml replaces sig in the HTML version.
 function rawMail({ from, fromName, to, subject, body, sig, sigHtml, foot, replyTo }) {
   // The sender's name is shown by mail programs instead of the bare address.
@@ -328,7 +330,7 @@ function rawMail({ from, fromName, to, subject, body, sig, sigHtml, foot, replyT
   // with broken lines. A mailbox without an HTML signature gets its plain signature in the same font.
   const hsig = cleanSig(sigHtml) || (String(sig || '').trim() ? `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222222;">${escHtml(String(sig).trim()).replace(/\r?\n/g, '<br>')}</div>` : '');
   const { html, images } = inlineImages(hsig), id = Date.now().toString(36), A = 'vecA' + id, R = 'vecR' + id;
-  const page = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222222;">${escHtml(String(body || '').replace(/\s+$/, '')).replace(/\r?\n/g, '<br>')}</div>${html ? '<br>' + html : ''}${String(foot || '').trim() ? `<div style="font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#777777;margin-top:14px;">${escHtml(String(foot).trim()).replace(/\r?\n/g, '<br>')}</div>` : ''}`;
+  const page = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222222;">${escHtml(String(body || '').replace(/\s+$/, '')).replace(/\r?\n/g, '<br>')}</div>${html ? SIG_GAP + html : ''}${String(foot || '').trim() ? `<div style="font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#777777;margin-top:14px;">${escHtml(String(foot).trim()).replace(/\r?\n/g, '<br>')}</div>` : ''}`;
   const alt = [`Content-Type: multipart/alternative; boundary="${A}"`, '', '--' + A].concat(plain, ['--' + A, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', b64lines(page), '--' + A + '--']);
   if (!images.length) return b64url(head.concat(alt).join('\r\n'));
   const parts = [`Content-Type: multipart/related; boundary="${R}"`, '', '--' + R].concat(alt);
