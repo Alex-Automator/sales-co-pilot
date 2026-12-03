@@ -4,7 +4,7 @@
 const crypto = require('crypto');
 
 const VERSIONS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
-const SERVER = { name: 'vector-sales-co-pilot', title: 'VECTOR — Sales-co-pilot', version: '0.9.5' };
+const SERVER = { name: 'vector-sales-co-pilot', title: 'VECTOR — Sales-co-pilot', version: '0.9.6' };
 const hashKey = (key) => crypto.createHash('sha256').update(String(key)).digest('hex');
 const newKey = () => 'vk_' + crypto.randomBytes(32).toString('base64url');
 
@@ -48,7 +48,7 @@ const TOOLS = [
     description: 'The people in a campaign list: name, email, company, job title, country, tags, the result of the criterion check and whether the person is left out. Returns up to 100 at a time.',
     inputSchema: obj({ card_id: str('Id of the campaign card.'), offset: { type: 'integer', minimum: 0, description: 'Skip this many people (default 0).' }, only: { type: 'string', enum: ['all', 'fits', 'unsure', 'no', 'left_out'], description: 'Filter by the criterion check or by being left out (default all).' } }, ['card_id']) },
   { name: 'campaign_status', title: 'How a campaign is going', read: true,
-    description: 'The run of a campaign: letters sent, who replied, bounced or is waiting, the next letters, why people in the queue wait (working hours, daily limits), and whether the campaign is paused.',
+    description: 'The run of a campaign. Starts with statistics, the same numbers the person sees in the card: the list (loaded, will get letters, left out and why), the sending (first letters, reminders, queue, expected end), the result (replied, interested / not now / no, meetings, automatic answers, not delivered) and the variants. Quote these numbers; do not count your own. Then: letters sent, who replied, bounced or is waiting, the next letters, why people in the queue wait (working hours, daily limits), and whether the campaign is paused.',
     inputSchema: obj({ card_id: str('Id of the campaign card.') }, ['card_id']) },
   { name: 'get_conversation', title: 'Correspondence with a contact', read: true,
     description: 'The letters exchanged with one contact (the card must be a contact that was written to from VECTOR): who wrote what and when, without quoted tails. Use it before proposing an answer.',
@@ -88,7 +88,7 @@ TOOLS.push(
       fields: obj({ email: FIELDS.email, company: FIELDS.company, job_title: FIELDS.job_title, phone: FIELDS.phone, linkedin: FIELDS.linkedin, website: FIELDS.website, country: FIELDS.country }), notes: str('Notes: where the contact came from, what was said.'), next_step: str('What has to be done next.'), next_date: str('Date of the next step, YYYY-MM-DD.') }, ['vector_id', 'type', 'title']) },
   { name: 'update_card', title: 'Change a card',
     description: 'Changes a card: title, stage (moving it along the board), fields, notes, next step, the reply-waiting flag. For a campaign or a contact also: the mailbox letters go from (one of the company mailboxes), which signature of that mailbox is used (when it has several), the opt-out line under the signature (true, false, or null to follow the vector), and for a campaign its own criterion (otherwise the topic\'s criterion is used) and the start of the criterion check (check_criterion). Only what you pass is changed.',
-    inputSchema: obj({ card_id: str('Id of the card.'), title: str('New title.'), stage: { type: 'string', enum: ['new', 'contacted', 'replied', 'meeting', 'proposal', 'negotiation', 'signed', 'lost'] },
+    inputSchema: obj({ card_id: str('Id of the card.'), title: str('New title.'), reply_was: { type: 'string', enum: ['interested', 'not_now', 'no', 'not_sorted'], description: 'For the contact card of a person who replied to a campaign: what the reply was. Read the conversation (get_conversation), say your reading to the person, and set it when it is plain or they agree. Campaign statistics count replies by it.' }, stage: { type: 'string', enum: ['new', 'contacted', 'replied', 'meeting', 'proposal', 'negotiation', 'signed', 'lost'] },
       fields: obj({ email: FIELDS.email, company: FIELDS.company, job_title: FIELDS.job_title, phone: FIELDS.phone, linkedin: FIELDS.linkedin, website: FIELDS.website, country: FIELDS.country }), notes: str('Replaces the notes.'), add_note: str('A line added to the end of the notes.'), next_step: str('Next step.'), next_date: str('YYYY-MM-DD, or empty to clear.'), reply_waiting: { type: 'boolean' },
       mailbox: str('Address of the mailbox to send from.'), signature: str('Which signature of that mailbox goes under the letters, by its name as get_parameter shows it for the company (for example "US" or "Europe"); "default" to go back to the default one of the mailbox. Choose by what each signature is for (what_it_is_for).'), opt_out_line: { type: ['boolean', 'null'] }, criterion: obj({ text: str('What a company must have or do.'), tag: str('Short tag for those who fit.'), terms: str('Words to look for, comma separated.') }),
       check_criterion: { type: 'boolean', description: 'true: VECTOR checks every company of this campaign against the criterion (its website, then two web searches) and writes fits yes / no / unsure with evidence into each person. It runs on the server for several minutes: about 5-10 companies a minute. Call get_card to see the progress (criterion_check) and list_recipients for the results. Costs the person AI budget, so run it once per list.' } }, ['card_id']) },
@@ -165,7 +165,16 @@ module.exports = function makeBridge({ db, lib, fetchFn, calls }) {
 
   async function statusOf(card) {
     const [runSnap, snap, shared] = await Promise.all([col('runs').doc(card.id).get(), col('sends').where('cid', '==', card.id).get(), col('workspace').doc('shared').get()]);
-    if (!runSnap.exists) return { started: false };
+    const rulesS = Object.assign({ from: 9, to: 17, workdays: true, perDomain: 2, start: 3, step: 2, cap: 10 }, (shared.exists && shared.data().send) || {});
+    // The same statistics the person sees in the card, in plain words.
+    const say = (st) => { if (!st) return ''; const L = st.list, w = L.why, out = { list: drop({ loaded_into_the_campaign: L.loaded, will_get_letters: L.willGet, left_out: L.excluded, left_out_because: drop({ does_not_fit_the_criterion: w.criterion, left_out_by_hand: w.manual, no_email_address: w.noEmail, forbidden_list: w.forbidden }) }) };
+      if (st.started) { const P = st.progress, R = st.result;
+        out.progress = drop({ first_letters_sent: `${P.firstSent} of ${P.firstTotal}`, reminders_sent: P.reminders, waiting_for_their_first_letter: P.queue, waiting_for_a_reminder: P.waitingReminder, stopped: P.stopped, last_letter_expected_about: P.finishBy });
+        out.result = drop({ people_who_replied: `${R.replied} of ${R.of} who got a letter (${R.pct} %)`, of_them: drop({ interested: R.cats.interested, not_now: R.cats.later, no: R.cats.no, not_sorted_yet: R.cats.unsorted }), meetings_or_further: R.meetings, automatic_answers_not_counted_as_replies: R.auto, not_delivered: R.bounced, failed_to_send: R.errors });
+        if (st.variants.length > 1) out.variants = st.variants.map((v) => ({ variant: v.variant, got_a_letter: v.got, replied: v.replied }));
+        out.note = 'Percentages on a few dozen people prove little: always give the absolute number with them.'; }
+      return out; };
+    if (!runSnap.exists) return { started: false, statistics: say(await calls.stats(card.id, [], null, rulesS).catch(() => null)) };
     const r = runSnap.data(), all = snap.docs.map((x) => x.data()), counts = {}, now = Date.now();
     all.forEach((x) => { counts[x.status] = (counts[x.status] || 0) + 1; });
     const rules = Object.assign({ from: 9, to: 17, workdays: true, perDomain: 2 }, (shared.exists && shared.data().send) || {});
@@ -175,7 +184,7 @@ module.exports = function makeBridge({ db, lib, fetchFn, calls }) {
     const when = (t) => (t && t < lib.FAR ? new Intl.DateTimeFormat('sv-SE', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(t)) : '');
     const people = all.sort((a, b) => ((b.sentAt || []).slice(-1)[0] || 0) - ((a.sentAt || []).slice(-1)[0] || 0)).slice(0, 120).map((x) => drop({ email: x.to, name: x.name, variant: x.variant, letters_sent: `${x.i} of ${x.steps.length}`,
       state: x.status === 'active' ? 'in progress' : x.status, answer_kind: x.kind === 'auto' ? 'automatic answer' : '', last_letter: when((x.sentAt || []).slice(-1)[0]), next_letter: x.status === 'active' && x.i < x.steps.length ? when(x.due) : '', time_zone: x.tz || `${r.tz} (sender's, theirs unknown)`, problem: x.err }));
-    return drop({ started: true, times_are_in: zone, state: r.paused ? 'paused: too many bounced letters' : r.status, paused: r.paused ? `${r.paused.bounced} of ${r.paused.sent} addresses bounced (limit ${r.paused.limit} %). The person has to look at the list and press "Continue the campaign".` : '',
+    return drop({ started: true, statistics: say(await calls.stats(card.id, all, r, rulesS).catch(() => null)), times_are_in: zone, state: r.paused ? 'paused: too many bounced letters' : r.status, paused: r.paused ? `${r.paused.bounced} of ${r.paused.sent} addresses bounced (limit ${r.paused.limit} %). The person has to look at the list and press "Continue the campaign".` : '',
       mailbox: r.from, started_at: when(r.startedAt), letters_sent: all.reduce((n, x) => n + (x.sentAt || []).length, 0), people: counts, waiting_in_queue: (r.queue || []).length,
       mailbox_pause_until: m.nextAt > now ? when(m.nextAt) : '', working_hours: `${rules.from}:00-${rules.to}:00 in the recipient's time zone${rules.workdays ? ', working days only' : ''}`, per_company_a_day: +rules.perDomain || 'no limit', recipients: people, shown: people.length, total: all.length });
   }
@@ -379,6 +388,7 @@ module.exports = function makeBridge({ db, lib, fetchFn, calls }) {
       const c = await cardOf(me, a.card_id), up = {}, done = [];
       if (a.title != null) { const t = txt(a.title, 200); if (!t) throw new ToolError('The title cannot be empty.'); up.title = t; done.push('title'); }
       if (a.stage != null) { if (!STAGE.includes(a.stage)) throw new ToolError('Unknown stage.'); up.stage = a.stage; done.push('stage'); }
+      if (a.reply_was != null) { if (c.type !== 'contact') throw new ToolError('Only a contact card holds a reply.'); const m = { interested: 'interested', not_now: 'later', no: 'no', not_sorted: '' }; if (!(a.reply_was in m)) throw new ToolError('reply_was is one of: interested, not_now, no, not_sorted.'); up.replyCat = m[a.reply_was]; done.push('what the reply was'); }
       if (a.fields) { const f = cardFields(c.type, a.fields); if (f.email && !okMail(f.email)) throw new ToolError(`"${f.email}" does not look like an email address.`); if (f.email && isBanned(await banned(me.uid), f.email)) throw new ToolError(`${f.email} is on the forbidden list.`);
         Object.keys(f).forEach((k) => { up['f.' + k] = f[k]; }); if (Object.keys(f).length) done.push('fields'); }
       if (a.notes != null) { up.notes = txt(a.notes, 6000); done.push('notes'); }

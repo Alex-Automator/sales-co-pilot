@@ -579,6 +579,41 @@ function planRun({ card, leads, myName, unitMs }) {
   });
 }
 
+// ---------- Campaign statistics: the same numbers for the card and for Claude ----------
+// leads: the people loaded into the campaign; sends: one record per person the run took; replies: the contact cards
+// made from answers (by id). Everything is counted in people, and a percentage always comes with its absolute number.
+const MEETING_STAGES = ['meeting', 'proposal', 'negotiation', 'signed'];
+function campaignStats({ leads, sends, replies, rules, firstAt, tz, now }) {
+  leads = leads || []; sends = sends || []; replies = replies || {};
+  const started = sends.length > 0;
+  // Who gets no letters, and why. A person left out after the criterion said "no" counts as "does not fit".
+  const ex = { criterion: 0, manual: 0, noEmail: 0, forbidden: 0 };
+  leads.forEach((l) => { if (!(l.f && l.f.email)) ex.noEmail++; else if (l.blocked) ex.forbidden++; else if (l.off) { if (l.chk && l.chk.s === 'no') ex.criterion++; else ex.manual++; } });
+  const excluded = ex.criterion + ex.manual + ex.noEmail + ex.forbidden;
+  const list = { loaded: leads.length, willGet: started ? sends.length : leads.length - excluded, excluded: Math.max(0, started ? leads.length - sends.length : excluded), why: ex };
+  if (!started) return { started: false, list };
+  const got = sends.filter((x) => (x.i || 0) > 0), letters = sends.reduce((n, x) => n + (x.i || 0), 0);
+  const live = sends.filter((x) => x.status === 'active' && x.i < (x.steps || []).length), queue = sends.filter((x) => x.status === 'queued').length;
+  const human = sends.filter((x) => x.status === 'replied' && x.kind !== 'auto'), auto = sends.filter((x) => x.status === 'replied' && x.kind === 'auto');
+  const cats = { interested: 0, later: 0, no: 0, unsorted: 0 }; let meetings = 0;
+  human.forEach((x) => { const c = replies[x.card] || {}, k = ['interested', 'later', 'no'].includes(c.replyCat) ? c.replyCat : 'unsorted'; cats[k]++; if (MEETING_STAGES.includes(c.stage)) meetings++; });
+  // When the last letter of the campaign is expected: the queue at the daily limit, then the longest chain of reminders.
+  let finish = 0;
+  if (queue || live.length) {
+    let t = now, left = queue, guard = 0; const open = (ms) => { const p = localParts(ms, tz); return !(rules.workdays && p.weekend) && !dayOffWhy(rules, p.day, tz); };
+    while (left > 0 && guard++ < 400) { if (open(t)) left -= Math.max(1, capFor(rules, firstAt || now, t) - (t === now ? 0 : 0)); if (left > 0) t += 86400000; }
+    // Each reminder waits its interval and then the next working day that is not a holiday, so a break pushes the whole tail.
+    const roll = (ms) => { for (let g = 0; g < 60 && !open(ms); g++) ms += 86400000; return ms; }, chain = (from, waits) => waits.reduce((ms, wt) => roll(ms + wt), roll(from));
+    const longest = sends.map((x) => (x.steps || []).slice(1).map((st) => st.wait || 0)).sort((a, b) => b.reduce((n, v) => n + v, 0) - a.reduce((n, v) => n + v, 0))[0] || [];
+    finish = Math.max(queue ? chain(t, longest) : 0, ...live.map((x) => chain(Math.max(x.due || now, now), (x.steps || []).slice(x.i + 1).map((st) => st.wait || 0))));
+  }
+  const ab = {}; sends.forEach((x) => { const v = x.variant || 'A', o = (ab[v] = ab[v] || { variant: v, people: 0, got: 0, replied: 0 }); o.people++; if ((x.i || 0) > 0) o.got++; if (x.status === 'replied' && x.kind !== 'auto') o.replied++; });
+  return { started: true, list,
+    progress: { firstSent: got.length, firstTotal: sends.length, reminders: letters - got.length, letters, queue, waitingReminder: live.filter((x) => x.i > 0).length, stopped: sends.filter((x) => x.status === 'stopped').length, finishBy: finish ? localParts(finish, tz).day : '' },
+    result: { replied: human.length, of: got.length, pct: got.length ? Math.round((human.length / got.length) * 100) : 0, cats, meetings, auto: auto.length, bounced: sends.filter((x) => x.status === 'bounced').length, errors: sends.filter((x) => x.status === 'error').length },
+    variants: Object.values(ab).sort((a, b) => (a.variant < b.variant ? -1 : 1)) };
+}
+
 // Sending rules, as plain functions.
 function localParts(ms, tz) {
   const p = {}; new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', weekday: 'short' }).formatToParts(new Date(ms)).forEach((x) => { p[x.type] = x.value; });
@@ -687,4 +722,4 @@ async function sendStep(fetchFn, tokens, d, run, now, rules) {
   return out;
 }
 
-module.exports = { cyrillicIn, nextOpenDay, dayOffWhy, ccOfZone, holidaysOf, WINTER, sigsOf, sigPick, footOf, chance, human, dayPlan, nextNewAt, reminderAt, sleep, assignVariants, mailSearch, mailThread, tzOf, companyDomain, isAutoReply, replyKind, sentSince, nextCheck, convo, reply, replyPrompt, unquote, mailText, READ, SEND, wroteBack, sendState, emptyVars, rawMail, sendMail, MAILER, mailToken, planRun, sendStep, threadState, tokenFor, localParts, inWindow, capFor, gapFor, watchPlan, UNIT, FAR, MODELS, LIMITS, brief, draftPrompt, polishPrompt, reviewPrompt, revisePrompt, parseJson, run, research, criterion, find, emailsOf, safeUrl, pageText, pageLinks, snippets, termsOf };
+module.exports = { campaignStats, cyrillicIn, nextOpenDay, dayOffWhy, ccOfZone, holidaysOf, WINTER, sigsOf, sigPick, footOf, chance, human, dayPlan, nextNewAt, reminderAt, sleep, assignVariants, mailSearch, mailThread, tzOf, companyDomain, isAutoReply, replyKind, sentSince, nextCheck, convo, reply, replyPrompt, unquote, mailText, READ, SEND, wroteBack, sendState, emptyVars, rawMail, sendMail, MAILER, mailToken, planRun, sendStep, threadState, tokenFor, localParts, inWindow, capFor, gapFor, watchPlan, UNIT, FAR, MODELS, LIMITS, brief, draftPrompt, polishPrompt, reviewPrompt, revisePrompt, parseJson, run, research, criterion, find, emailsOf, safeUrl, pageText, pageLinks, snippets, termsOf };

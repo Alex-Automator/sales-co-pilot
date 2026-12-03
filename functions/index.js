@@ -225,6 +225,18 @@ const startHandler = async (req) => {
 exports.campaignStart = onCall({ timeoutSeconds: 120, memory: '512MiB' }, startHandler);
 
 // campaignStatus({ cardId }) -> { run, counts, rows, box } for the progress table.
+// The statistics of a campaign: one function for the card in the program and for Claude, so the numbers never differ.
+async function statsOfCard(cardId, sends, run, rules) {
+  const now = Date.now(), leads = (await db().collection('leads').where('cid', '==', cardId).get()).docs.map((x) => x.data());
+  // The card made from a reply is noted on the person (and, for a contact card run, on the send itself).
+  const cardOfLead = {}; leads.forEach((l) => { if (l.card) cardOfLead[l.id] = l.card; }); sends = sends.map((x) => (x.card || !cardOfLead[x.lead] ? x : Object.assign({}, x, { card: cardOfLead[x.lead] })));
+  const ids = sends.filter((x) => x.status === 'replied' && x.card).map((x) => x.card), replies = {};
+  for (let i = 0; i < ids.length; i += 50) await Promise.all(ids.slice(i, i + 50).map(async (id) => { const c = await db().collection('cards').doc(id).get(); if (c.exists) replies[id] = { stage: c.data().stage, replyCat: c.data().replyCat || '' }; }));
+  let firstAt = 0; if (run) { const ms = await db().collection('mailstate').doc(String(run.from)).get(); firstAt = ms.exists ? ms.data().firstAt || 0 : 0; }
+  // The calendar of most recipients decides the weekends and holidays of the estimate.
+  const zc = {}; sends.forEach((x) => { if (x.tz) zc[x.tz] = (zc[x.tz] || 0) + 1; }); const tz = Object.keys(zc).sort((a, b) => zc[b] - zc[a])[0] || (run && run.tz) || 'UTC';
+  return lib.campaignStats({ leads, sends, replies, rules, firstAt, tz, now });
+}
 exports.campaignStatus = onCall({ timeoutSeconds: 30, memory: '256MiB' }, async (req) => {
   const { d } = await cardGuard(req);
   const [snap, run, rules] = await Promise.all([sendsOf(d.cardId), db().collection('runs').doc(d.cardId).get(), rulesNow()]);
@@ -246,7 +258,7 @@ exports.campaignStatus = onCall({ timeoutSeconds: 30, memory: '256MiB' }, async 
   const rows = all.sort((a, b) => (order[a.status] - order[b.status]) || ((b.sentAt || []).slice(-1)[0] || 0) - ((a.sentAt || []).slice(-1)[0] || 0)).slice(0, 300)
     .map((x) => ({ to: x.to, name: x.name, variant: x.variant, sent: x.i, of: x.steps.length, status: x.status, tz: x.tz || '', kind: x.kind || '', next: x.status === 'active' && x.i < x.steps.length ? x.due : 0, err: x.err || '' }));
   const nextDue = Math.min(...all.filter((x) => x.status === 'active' && x.i < x.steps.length).map((x) => x.due).concat([lib.FAR]));
-  return { now, nextDue: nextDue < lib.FAR ? nextDue : 0, run: r ? { status: r.status, from: r.from, tz: r.tz, paused: r.paused || null, queue: (r.queue || []).length, startedAt: r.startedAt } : null, counts, letters, total: all.length, rows, box };
+  return { now, nextDue: nextDue < lib.FAR ? nextDue : 0, run: r ? { status: r.status, from: r.from, tz: r.tz, paused: r.paused || null, queue: (r.queue || []).length, startedAt: r.startedAt } : null, counts, letters, total: all.length, rows, box, stats: await statsOfCard(d.cardId, all, r, rules).catch((e) => { console.error('stats failed', e.message); return null; }) };
 });
 
 // campaignStop({ cardId }) -> { stopped }. Nothing more goes out; letters already sent stay as they are.
@@ -573,7 +585,7 @@ exports.checker = onSchedule({ schedule: 'every 1 minutes', secrets: [ANTHROPIC_
   await checkBody({ claude: ANTHROPIC_API_KEY.value().trim(), gpt: OPENAI_API_KEY.value().trim() }, 50000);
 });
 
-const bridge = require('./bridge')({ db, lib, fetchFn: (...a) => fetch(...a), calls: { start: startHandler, stop: stopHandler, convo: convoHandler, countUse } });
+const bridge = require('./bridge')({ db, lib, fetchFn: (...a) => fetch(...a), calls: { start: startHandler, stop: stopHandler, convo: convoHandler, countUse, stats: statsOfCard } });
 exports.bridge = onRequest({ timeoutSeconds: 120, memory: '512MiB', invoker: 'public', maxInstances: 5 }, (req, res) => bridge.handle(req, res).catch((e) => { console.error('bridge crashed', e.message); if (!res.headersSent) res.status(500).json({ jsonrpc: '2.0', id: null, error: { code: -32603, message: 'Internal error.' } }); }));
 
 exports.bridgeKey = onCall({}, async (req) => {

@@ -409,13 +409,29 @@
     if (/NOT_FOUND|not-found|^internal$/i.test(m)) return t('errDeploy');
     return m;
   }
+  // Campaign statistics, counted by the server (Claude gets the same numbers). One line reads as a funnel; the rest is under it.
+  function vStats(c) {
+    const st = ui.run && ui.run.cid === c.id ? ui.run.stats : null; if (!st) return '';
+    const L = st.list, w = L.why, open = ui.statsOpen !== false, day = (d) => (d ? d.slice(8) + '.' + d.slice(5, 7) + '.' + d.slice(0, 4) : '');
+    const step = (n, label, cls) => `<span class="fst ${cls || ''}"><b>${n}</b><small>${label}</small></span>`;
+    const why = [[w.criterion, 'stWhyCrit'], [w.manual, 'stWhyManual'], [w.noEmail, 'stWhyNoEmail'], [w.forbidden, 'stWhyForbidden']].filter((x) => x[0]).map((x) => `${t(x[1])}: ${x[0]}`).join(' · ');
+    const P = st.progress, R = st.result, row = (label, val, sub) => `<div class="strow"><span>${label}</span><b>${val}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
+    const funnel = st.started ? [step(L.willGet, t('stWillGet')), step(P.firstSent, t('stSent')), step(R.replied, t('stReplied'), R.replied ? 'ok' : ''), step(R.cats.interested, t('stInterested')), step(R.meetings, t('stMeetings'))]
+      : [step(L.loaded, t('stLoaded')), step(L.willGet, t('stWillGet'), 'ok'), step(L.excluded, t('stExcluded'))];
+    const body = !open ? '' : `<div class="stgrid"><div><div class="bh">${t('stList')}</div>${row(t('stLoaded'), L.loaded)}${row(t('stWillGet'), L.willGet)}${row(t('stExcluded'), L.excluded, why)}</div>
+      ${st.started ? `<div><div class="bh">${t('stProgress')}</div>${row(t('stFirst'), `${P.firstSent} / ${P.firstTotal}`)}${row(t('stReminders'), P.reminders)}${row(t('stQueue'), P.queue)}${P.waitingReminder ? row(t('stWaitRem'), P.waitingReminder) : ''}${P.stopped ? row(t('run_stopped'), P.stopped) : ''}${P.finishBy ? row(t('stFinish'), day(P.finishBy), t('stFinishHint')) : ''}</div>
+      <div><div class="bh">${t('stResult')}</div>${row(t('stReplied'), `${R.replied} / ${R.of}`, R.of ? `${R.pct} %` : '')}${R.replied ? row(t('stOfThem'), '', [[R.cats.interested, 'cat_interested'], [R.cats.later, 'cat_later'], [R.cats.no, 'cat_no'], [R.cats.unsorted, 'cat_unsorted']].filter((x) => x[0]).map((x) => `${t(x[1])}: ${x[0]}`).join(' · ')) : ''}${row(t('stMeetings'), R.meetings)}${row(t('stAuto'), R.auto, t('stAutoHint'))}${row(t('stBounced'), R.bounced)}${R.errors ? row(t('run_error'), R.errors) : ''}</div>
+      ${st.variants.length > 1 ? `<div><div class="bh">${t('stVariants')}</div>${st.variants.map((v) => row(`${t('variant')} ${v.variant}`, `${v.replied} / ${v.got}`, t('stVarHint'))).join('')}<p class="sub small">${t('stSmall')}</p></div>` : ''}` : ''}</div>
+      ${st.started && R.cats.unsorted ? `<p class="sub small">${t('stSortHint')}</p>` : ''}`;
+    return `<div class="sitebox stats"><button class="sth" data-act="statsTog"><span class="bh">${t('stTitle')}</span><span class="funnel">${funnel.join('<i>→</i>')}</span><span class="chev2">${open ? '▾' : '▸'}</span></button>${body}</div>`;
+  }
   function vRun(c) {
     const r = ui.run && ui.run.cid === c.id ? ui.run : null; if (!r || (!r.run && !r.err)) return '';
     if (r.err && !r.run) return `<div class="revbox"><b>${t('runFailed')}</b><small>${esc(r.err)}</small></div>`;
     const n = r.counts || {}, live = r.run.status === 'active', bx = r.box || {}, time = (ms) => { const d = new Date(ms), hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); return d.toDateString() === new Date().toDateString() ? hm : d.toLocaleDateString([], { day: '2-digit', month: '2-digit' }) + ' ' + hm; };
     const sumRow = ['queued', 'active', 'replied', 'done', 'bounced', 'error', 'stopped'].filter((k) => n[k]).map((k) => `<span class="${k === 'replied' ? 'ok' : ''}">${t('run_' + k)}: ${n[k]}</span>`).join('');
     const pz = r.run.paused, wt = bx.wait || {};
-    const why = !live ? '' : pz ? t('runPausedShort') : bx.newToday >= bx.capToday && r.run.queue ? t('runCap').replace('{n}', bx.capToday) : bx.nextAt > r.now ? t('runNextAt') + ' ' + time(bx.nextAt) : !r.run.queue && r.nextDue > r.now + 120000 ? t('runNextRem') + ' ' + time(r.nextDue) + '. ' + t('runWatch') : !r.run.queue && !r.nextDue ? t('runWatch') : t('runSoon');
+    const why = !live ? '' : pz ? t('runPausedShort') : bx.newToday >= bx.capToday && r.run.queue ? t('runCap').replace('{n}', bx.capToday) : bx.nextAt > r.now ? t('runNextAt') + ' ' + time(bx.nextAt) : !r.run.queue && r.nextDue > r.now + 120000 ? t('runNextRem') + ' ' + time(r.nextDue) + '. ' + t('runWatch') : !r.run.queue && !r.nextDue ? t('runWatch') : ((wt.hours || 0) + ((wt.off || {}).n || 0) + (wt.company || 0)) >= (r.run.queue || 0) && r.run.queue && !(r.nextDue && r.nextDue <= r.now) ? '' : t('runSoon');
     return `<div class="sitebox"><div class="bh">${t('runTitle')} · ${t(live ? 'run_active' : 'run_' + r.run.status)}</div>
       <p class="sitesum"><span>${t('runLetters')}: ${r.letters}</span>${sumRow}</p>${live ? `<p class="sub small">${esc(r.run.from)} · ${t('runToday')}: ${bx.newToday} / ${bx.capToday} · ${why}</p>` : ''}
       ${pz ? `<div class="revbox"><b>${t('runPaused')}</b><small>${t('runPausedWhy').replace('{b}', pz.bounced).replace('{s}', pz.sent).replace('{l}', pz.limit)}</small></div>` : ''}
@@ -439,7 +455,7 @@
     const fromNow = seq.from || primaryMailbox(co), prim = ((co && co.s.mailboxes) || []).find((m) => m.email === fromNow && m.primary) && s.coldSecondary;
     const li = (ok, text) => `<li class="${ok ? 'ok' : ''}">${ok ? '✓' : '○'} ${text}</li>`;
     const sum = t('sendSum').replace('{start}', s.start).replace('{step}', s.step).replace('{cap}', s.cap).replace('{a}', s.gapMin).replace('{b}', s.gapMax);
-    return `<label class="fl"><span>${t('fromMailbox')}</span>${from}</label>${sigSelect(co, seq)}
+    return `${vStats(c)}<label class="fl"><span>${t('fromMailbox')}</span>${from}</label>${sigSelect(co, seq)}
       ${((ft) => `<button class="tog" data-act="cardOpt" ${ft ? '' : 'disabled'}><span class="sw ${ft && optOn(c, v, co, seq.from || primaryMailbox(co)) ? 'on' : ''}"><i></i></span><span>${t('footOn')}<small>${ft ? esc(ft.split('\n').join(' · ')) : t('cardOptEmpty')}</small></span></button>`)(footText(c, v, co, seq.from || primaryMailbox(co)))}
       <div class="sitebox"><div class="bh">${t('setSend')} · ${t('risk_' + s.level)}</div><p class="sub small">${sum}</p><button class="link small" data-act="sendOpen">${t('openRules')}</button></div>
       <div class="sitebox"><div class="bh">${t('readyTitle')}</div><ul class="ready">
@@ -669,6 +685,7 @@
       <div class="mright">
         <div class="row2"><label class="fl"><span>${t('type')}</span><select class="in" data-top="type">${opts(TYPES, c.type, 'type_')}</select></label>
         <label class="fl"><span>${t('stage')}</span><select class="in" data-top="stage">${opts(STAGES.map((x) => x[0]), c.stage, 'st_')}</select></label></div>
+        ${c.type === 'contact' && c.replyKind && c.replyKind !== 'auto' ? `<label class="fl"><span>${t('replyCat')}</span><select class="in" data-top="replyCat"><option value="">${t('cat_unsorted')}</option>${['interested', 'later', 'no'].map((k) => `<option value="${k}" ${c.replyCat === k ? 'selected' : ''}>${t('cat_' + k)}</option>`).join('')}</select></label>` : ''}
         <div class="fl"><span>${t('colour')}</span><div class="sws"><button class="swt none ${c.color ? '' : 'on'}" data-act="setColor" data-id="" title="${t('none')}"></button>${
           S.legend.map((l) => `<button class="swt ${c.color === l.id ? 'on' : ''}" style="--cc:${l.color}" data-act="setColor" data-id="${l.id}" title="${esc(l.label)}"></button>`).join('')}</div></div>
         <div class="box"><div class="bh">${t('nextStep')}</div><input class="in" data-next="text" value="${esc(c.next.text)}">
@@ -1094,6 +1111,7 @@
     seqTabDel() { const s = seqOf(cur()), k = curVar(s); if (k === 'A') return; delete s.alt[k]; ui.var = 'A'; ui.prev = -1; commit(); },
     seqDel(d) { stepsOf(cur()).splice(+d.i, 1); ui.prev = -1; commit(); },
     sendOpen() { ui.edit = { kind: 'send' }; ui.menu = null; render(); },
+    statsTog() { ui.statsOpen = ui.statsOpen === false; render(); },
     sendTog(d) { S.send[d.k] = d.k === 'holidays' ? S.send.holidays === false : !S.send[d.k]; commit(); },
     toneToggle(d) { const s = curParam().s; s.tones = s.tones || []; const i = s.tones.indexOf(d.v); if (i < 0) s.tones.push(d.v); else s.tones.splice(i, 1); commit(); },
     vecOpt() { const v = S.vectors.find((x) => x.id === ui.edit.id); v.opt = { on: false, text: '' }; commit(); },
@@ -1372,7 +1390,7 @@
       Cloud.takenBy(takenId(company, email)).then((owner) => { c.blocked = owner && owner !== c.owner ? 'taken' : ''; c.okEmail = c.blocked ? '' : email; commit(); });
       return;
     }
-    if (c && (el.dataset.top === 'type' || el.dataset.top === 'stage')) { c[el.dataset.top] = el.value; commit(); }
+    if (c && (el.dataset.top === 'type' || el.dataset.top === 'stage' || el.dataset.top === 'replyCat')) { c[el.dataset.top] = el.value; commit(); }
   });
   document.addEventListener('submit', (e) => {
     if (!e.target.hasAttribute('data-docform')) return;

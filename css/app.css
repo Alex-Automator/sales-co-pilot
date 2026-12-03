@@ -444,3 +444,8 @@ p.later{padding:22px 8px;color:var(--mut)}
 
 .in.mini{padding:2px 6px;font-size:12px;height:auto;width:auto;min-width:74px}
 .footf{margin-top:8px}
+
+.stats{padding:0}.stats .sth{display:flex;align-items:center;gap:14px;width:100%;background:none;border:0;padding:12px 14px;font:inherit;color:inherit;cursor:pointer;text-align:left}.stats .sth .bh{margin:0;flex:none}
+.funnel{display:flex;align-items:center;gap:10px;flex:1;flex-wrap:wrap}.funnel i{color:var(--mut);font-style:normal}.fst{display:inline-flex;align-items:baseline;gap:5px}.fst b{font-size:18px}.fst small{color:var(--mut);font-size:12px}.fst.ok b{color:#2e7d4f}
+.stgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:6px 22px;padding:2px 14px 12px;border-top:1px solid var(--line)}.stgrid .bh{margin:10px 0 4px}
+.strow{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:3px 0;font-size:13.5px}.strow small{grid-column:1 / -1;color:var(--mut);font-size:12px}.stats > p{padding:0 14px 10px;margin:0}

@@ -374,3 +374,11 @@ Cost of the criterion check (3 Dec 2026). The second web search (ChatGPT) reads 
 company; 100 companies on gpt-6.1-sol cost about 10 USD. Now a clear "no" from the first search (Claude, fast model) is
 final, ChatGPT is asked only after "unsure" or a failure, and on the cheapest OpenAI model that accepts the search tool
 (gpt-6-luna, then gpt-6.1-terra, then gpt-6.1-sol). Letter review by ChatGPT stays on gpt-6.1-sol.
+Campaign statistics, step 1 of section 19 (3 Dec 2026). The server counts them (lib.campaignStats) and returns them with
+campaignStatus; the bridge returns the same numbers in campaign_status (statistics), so the card and Claude never
+differ. In the card, step "Sending", a collapsible block: a funnel line (get letters, sent, replied, interested,
+meetings) and under it The list (loaded, get letters, left out with reasons), Sending (first letters, reminders, queue,
+expected last letter with limits, weekends and holidays counted), Result (real replies with the absolute number and %,
+interested / not now / no / not sorted, meetings, automatic answers apart, not delivered) and Variants. What a reply
+was (card.replyCat) is chosen on the contact card of the person, or set by Claude with update_card(reply_was) after it
+read the conversation. Still to build from section 19: the statistics page in Widgets and the journal.
