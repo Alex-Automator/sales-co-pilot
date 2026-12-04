@@ -597,19 +597,25 @@
         ${v.organizer ? `<small>${t('invFrom')}: ${esc(v.organizer.name || v.organizer.email)}</small>` : ''}${who ? `<small>${t('invWho')}: ${esc(who)}</small>` : ''}${v.place ? `<small>${esc(v.place)}</small>` : ''}
         ${v.link ? `<a class="link small" href="${esc(v.link)}" target="_blank" rel="noopener">${t('invJoin')}</a>` : ''}
         ${mine ? `<p class="sub small okc">${t('invDone_' + mine)}</p>` : ''}${v.canAnswer ? `<div class="acts tight">${mine ? `<span class="sub small">${t('invChange')}</span>` : ''}${['accepted', 'tentative', 'declined'].filter((a) => a !== mine).map(btn).join('')}</div>${mine ? '' : `<small>${t('invHint')}</small>`}` : ''}</div>`; };
-    const msgs = (cv.messages || []).map((m) => `<div class="cvm ${m.me ? 'me' : ''}"><small>${m.me ? t('cvMe') : esc(String(m.from).replace(/<.*>/, '').replace(/"/g, '').trim() || cv.to)} · ${when(m.at)}${m.subject ? ' · ' + esc(m.subject) : ''}</small>${m.invite ? invBox(m) : ''}${m.text || !m.invite ? `<pre>${esc(m.text || '')}</pre>` : ''}</div>`).join('') || `<p class="sub">${t('cvEmpty')}</p>`;
+    const one = (m) => `<div class="cvm ${m.me ? 'me' : ''}"><small>${m.me ? t('cvMe') : esc(String(m.from).replace(/<.*>/, '').replace(/"/g, '').trim() || cv.to)} · ${when(m.at)}${m.subject ? ' · ' + esc(m.subject) : ''}</small>${m.invite ? invBox(m) : ''}${m.text || !m.invite ? `<pre>${esc(m.text || '')}</pre>` : ''}</div>`;
+    // What matters comes first: the letter that waits for an answer (or the last one), the answer box right under it,
+    // and the earlier letters folded away below, newest first.
+    const list = cv.messages || [], last = list[list.length - 1], lastIn = list.filter((m) => !m.me).slice(-1)[0], focus = c.awaiting && lastIn ? lastIn : last, older = list.filter((m) => m !== focus).reverse();
+    const what = !focus ? '' : focus.invite && !(c.meet && c.meet.mid === focus.mid) && focus.invite.canAnswer ? t('cvWantInvite') : c.awaiting && !focus.me ? t('cvWantAnswer') : focus.me ? t('cvWaitThem') : '';
+    const top = focus ? `${what ? `<p class="cvwhat ${c.awaiting ? 'hot' : ''}">${what}</p>` : ''}${one(focus)}` : `<p class="sub">${t('cvEmpty')}</p>`;
+    const hist = older.length ? `<div class="cvold"><button class="link small" data-act="cvAll">${ui.cvAll ? '▾' : '▸'} ${t('cvEarlier')} · ${older.length}</button>${ui.cvAll ? `<div class="cvlist">${older.map(one).join('')}</div>` : ''}</div>` : '';
     const need = ui.cvNeed && ui.cvNeed.cid === c.id ? `<div class="revbox"><b>${t('needTitle')}</b><ul>${ui.cvNeed.list.map((q) => `<li>${esc(q)}</li>`).join('')}</ul><small>${t('cvNeedNote')}</small></div>` : '';
     const rn = ui.run && ui.run.cid === c.id && ui.run.run && ui.run.run.status === 'active' ? ui.run : null;
     if (!(ui.run && ui.run.cid === c.id) && !c.parent) setTimeout(() => { if (ui.open === c.id && !(ui.run && ui.run.cid === c.id)) runPoll(c.id); }, 0);
     const pending = rn && rn.nextDue > rn.now ? `<p class="sub small warnc">${t('soloNext')} ${time(rn.nextDue)}. <button class="link small" data-act="runStop">${ui.stopArm ? t('stopSure') : t('soloStop')}</button></p>` : '';
     return `${pending}<div class="seqhead"><span class="sub small">${t('cvWith')} ${esc(cv.to)} · ${t('fromMailbox')} ${esc(cv.box)}</span><button class="link small" data-act="cvRefresh">${t('runRefresh')}</button></div>
-      <div class="cvlist">${msgs}</div>
+      <div class="cvtop">${top}</div>
       <div class="step"><div class="bh">${t('cvYour')}</div>
         <textarea class="in" rows="7" data-cvreply placeholder="${t('cvPh')}">${esc(own)}</textarea>
         <div class="acts tight"><button class="btn ghost sm" data-act="cvDraft" data-e="claude" ${busy ? 'disabled' : ''}>${busy === 'claude' ? t('aiBusy') : t('cvAi') + ' · Claude'}</button><button class="btn ghost sm" data-act="cvDraft" data-e="gpt" ${busy ? 'disabled' : ''}>${busy === 'gpt' ? t('aiBusy') : t('cvAi') + ' · ChatGPT'}</button>
           <span class="grow"></span>${ui.cvSent === c.id ? `<span class="sub small okc">${t('cvSent')}</span>` : ''}<button class="btn sm ${ui.cvArm ? 'danger' : ''}" data-act="cvSend" ${busy || !String(own).trim() ? 'disabled' : ''}>${busy === 'send' ? t('aiBusy') : ui.cvArm ? t('cvSendSure') : t('cvSend')}</button></div>
         <input class="in" data-cvnote value="${esc(ui.cvNote || '')}" placeholder="${t('cvNotePh')}">${need}
-        <p class="sub small">${t('cvHint')}</p></div>`;
+        <p class="sub small">${t('cvHint')}</p></div>${hist}`;
   }
   // One contact: the chain above goes to this person only, by the same sending rules as a campaign.
   function vSolo(c) {
@@ -1037,6 +1043,7 @@
     usersOpen() { ui.edit = { kind: 'users' }; render(); },
     errClose() { ui.err = ''; ui.errAi = false; render(); },
     cvRefresh() { if (cur()) convoLoad(cur().id); },
+    cvAll() { ui.cvAll = !ui.cvAll; render(); },
     cvDraft(d) {
       const c = cur(); if (!c || ui.cvBusy) return; ui.cvBusy = d.e === 'gpt' ? 'gpt' : 'claude'; ui.cvNeed = null; ui.cvArm = false; render();
       Cloud.fn('convo', { cardId: c.id, op: 'draft', engine: ui.cvBusy, comment: ui.cvNote || '', draft: c.reply || '', ui: S.lang }, 130000).then((r) => {
@@ -1264,7 +1271,7 @@
     zone(d) { ui.zone = d.v; render(); },
     dbtab(d) { ui.dbtab = d.v; render(); },
     ctag(d) { ui.ctag = d.v; render(); },
-    open(d) { ui.open = d.id; ui.delArm = false; ui.ctab = 'details'; ui.imp = null; ui.prev = -1; ui.lq = ''; render(); },
+    open(d) { ui.open = d.id; ui.delArm = false; const oc = S.cards.find((x) => x.id === d.id); ui.ctab = oc && oc.type === 'contact' && oc.awaiting && hasConvo(oc) ? 'sequence' : 'details'; ui.cvAll = false; ui.imp = null; ui.prev = -1; ui.lq = ''; render(); },
     close() { ui.open = null; render(); },
     closeAny() { ui.open = null; ui.edit = null; render(); },
     closeBg(d, e) { if (e.target.classList.contains('overlay')) { ui.open = null; ui.edit = null; render(); } },
