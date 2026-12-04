@@ -386,3 +386,12 @@ Letters step (3 Dec 2026). The screen keeps its scroll position when it is redra
 from the server no longer throws the card back to the top). Buttons under a letter: "Make a letter from my text" (the
 person types roughly, in any language; AI returns the finished letter with fields and brackets; "Return my text" undoes
 it), "Write from the topic" / "Write a reminder", "Second opinion" (the other AI as a critic), "Preview" with an arrow.
+
+4 Dec 2026. Meeting invitations. A letter that carries an iCalendar part (inline or an .ics attachment) is shown in the
+conversation as an invitation: title, day and time in the reader's own time (their time too when it differs),
+organiser, invited people, place, the link to join. Buttons Accept / Maybe / Decline send the organiser an iCalendar
+REPLY from the same mailbox and in the same thread (lib.answerInvite), as a calendar would. Accepting moves the card
+to Meeting, sets the reply to "interested" when it was not sorted, clears "reply waiting" and makes the meeting the
+next step with its date; the answer is kept in card.meet. Cancelled invitations are shown as cancelled. The program
+does not write to the person's own Google Calendar (it has no calendar permission). Through the bridge Claude sees the
+invitation in get_conversation; answering stays with the person.

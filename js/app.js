@@ -586,7 +586,18 @@
     if (cv.err) return `<div class="revbox"><b>${t('cvFailed')}</b><small>${esc(cv.err)}</small><div class="acts tight"><button class="btn ghost sm" data-act="cvRefresh">${t('runRefresh')}</button></div></div>`;
     const when = (ms) => new Date(ms).toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
     const seq = seqOf(c), own = c.reply != null ? c.reply : '', busy = ui.cvBusy;
-    const msgs = (cv.messages || []).map((m) => `<div class="cvm ${m.me ? 'me' : ''}"><small>${m.me ? t('cvMe') : esc(String(m.from).replace(/<.*>/, '').replace(/"/g, '').trim() || cv.to)} · ${when(m.at)}${m.subject ? ' · ' + esc(m.subject) : ''}</small><pre>${esc(m.text || '')}</pre></div>`).join('') || `<p class="sub">${t('cvEmpty')}</p>`;
+    // A calendar invitation: what, when (in this computer's time), who, the link, and the three answers a calendar offers.
+    const invBox = (m) => { const v = m.invite, d1 = v.start ? new Date(v.start) : null, d2 = v.end ? new Date(v.end) : null, mine = c.meet && c.meet.mid === m.mid ? c.meet.answer : '';
+      const day = d1 ? d1.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : v.local, hm = (x) => x.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const span = d1 && !v.allDay ? `${hm(d1)}${d2 ? ' – ' + hm(d2) : ''}` : '', same = d1 && v.local && String(d1.getHours()).padStart(2, '0') + ':' + String(d1.getMinutes()).padStart(2, '0') === v.local.slice(11), orig = v.local && v.tzid && v.tzid !== 'UTC' && !v.allDay && !same ? `${t('invTheir')}: ${esc(v.local.slice(11))}${v.localEnd ? ' – ' + esc(v.localEnd.slice(11)) : ''} (${esc(v.tzid)})` : '';
+      const who = (v.attendees || []).map((p) => p.name || p.email).filter(Boolean).slice(0, 8).join(', ');
+      const btn = (a) => `<button class="btn sm ${a === 'accepted' ? '' : 'ghost'}" data-act="cvRsvp" data-mid="${esc(m.mid)}" data-a="${a}" ${busy ? 'disabled' : ''}>${busy === 'rsvp' + a ? t('aiBusy') : t('inv_' + a)}</button>`;
+      return `<div class="invbox ${v.cancelled ? 'off' : ''}"><div class="bh">${t(v.cancelled ? 'invCancelled' : 'invTitle')}</div><b>${esc(v.title || m.subject || '')}</b>
+        <div class="invw">${esc(day)}${span ? ' · ' + span : ''}${!d1 && v.local ? '' : ''}</div>${orig ? `<small>${orig}</small>` : ''}
+        ${v.organizer ? `<small>${t('invFrom')}: ${esc(v.organizer.name || v.organizer.email)}</small>` : ''}${who ? `<small>${t('invWho')}: ${esc(who)}</small>` : ''}${v.place ? `<small>${esc(v.place)}</small>` : ''}
+        ${v.link ? `<a class="link small" href="${esc(v.link)}" target="_blank" rel="noopener">${t('invJoin')}</a>` : ''}
+        ${mine ? `<p class="sub small okc">${t('invDone_' + mine)}</p>` : ''}${v.canAnswer ? `<div class="acts tight">${mine ? `<span class="sub small">${t('invChange')}</span>` : ''}${['accepted', 'tentative', 'declined'].filter((a) => a !== mine).map(btn).join('')}</div>${mine ? '' : `<small>${t('invHint')}</small>`}` : ''}</div>`; };
+    const msgs = (cv.messages || []).map((m) => `<div class="cvm ${m.me ? 'me' : ''}"><small>${m.me ? t('cvMe') : esc(String(m.from).replace(/<.*>/, '').replace(/"/g, '').trim() || cv.to)} · ${when(m.at)}${m.subject ? ' · ' + esc(m.subject) : ''}</small>${m.invite ? invBox(m) : ''}${m.text || !m.invite ? `<pre>${esc(m.text || '')}</pre>` : ''}</div>`).join('') || `<p class="sub">${t('cvEmpty')}</p>`;
     const need = ui.cvNeed && ui.cvNeed.cid === c.id ? `<div class="revbox"><b>${t('needTitle')}</b><ul>${ui.cvNeed.list.map((q) => `<li>${esc(q)}</li>`).join('')}</ul><small>${t('cvNeedNote')}</small></div>` : '';
     const rn = ui.run && ui.run.cid === c.id && ui.run.run && ui.run.run.status === 'active' ? ui.run : null;
     if (!(ui.run && ui.run.cid === c.id) && !c.parent) setTimeout(() => { if (ui.open === c.id && !(ui.run && ui.run.cid === c.id)) runPoll(c.id); }, 0);
@@ -1032,6 +1043,13 @@
         // The card may have been refreshed from the server meanwhile: write into the current copy, not the one from the click.
         const k = S.cards.find((x) => x.id === c.id) || c;
         ui.cvBusy = ''; if (r.need) ui.cvNeed = { cid: k.id, list: r.need }; else { k.reply = r.body; save(); } render();
+      }, (e) => { ui.cvBusy = ''; ui.err = convoWhy(e); ui.errAi = true; render(); });
+    },
+    // Accept, maybe or decline a meeting invitation: the server answers the organiser's calendar and updates the card.
+    cvRsvp(d) {
+      const c = cur(); if (!c || ui.cvBusy) return; ui.cvBusy = 'rsvp' + d.a; render();
+      Cloud.fn('convo', { cardId: c.id, op: 'rsvp', mid: d.mid, answer: d.a }, 70000).then((r) => {
+        const k = S.cards.find((x) => x.id === c.id) || c; ui.cvBusy = ''; if (r && r.card) Object.assign(k, r.card); commit();
       }, (e) => { ui.cvBusy = ''; ui.err = convoWhy(e); ui.errAi = true; render(); });
     },
     // The first press arms the button, the second one sends: a letter cannot be taken back.

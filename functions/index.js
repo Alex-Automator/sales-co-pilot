@@ -279,7 +279,7 @@ exports.campaignStop = onCall({ timeoutSeconds: 60 }, stopHandler);
 // Only the owner of the mailbox (or the super admin) can read and answer: it is their correspondence.
 const convoHandler = async (req) => {
   const { uid, d, card, superAdmin, user } = await cardGuard(req);
-  if (!['read', 'draft', 'send'].includes(d.op)) throw new HttpsError('invalid-argument', 'Unknown request.');
+  if (!['read', 'draft', 'send', 'rsvp'].includes(d.op)) throw new HttpsError('invalid-argument', 'Unknown request.');
   const to = String((card.f || {}).email || '').trim().toLowerCase();
   if (card.type !== 'contact' || !to) throw new HttpsError('failed-precondition', 'NO_CONVO');
   let m = card.mail && card.mail.box ? card.mail : null;
@@ -297,8 +297,29 @@ const convoHandler = async (req) => {
   let messages;
   try { messages = await lib.convo(fetch, tokens, m.box, to, m.since, m.threads); }
   catch (e) { console.error('convo read failed', e.message); throw new HttpsError('failed-precondition', (/unauthorized_client|access_denied/.test(e.message) ? 'MAIL_READ ' : '') + e.message.slice(0, 300)); }
-  const view = messages.map((x) => ({ me: x.me, from: x.from, at: x.at, subject: x.subject, text: x.text }));
+  const view = messages.map((x) => ({ me: x.me, from: x.from, at: x.at, subject: x.subject, text: x.text, mid: x.invite ? x.mid : '', invite: x.invite || null }));
   if (d.op === 'read') return { box: m.box, to, messages: view };
+
+  // The answer to a meeting invitation: the organiser's calendar gets it the way it gets one from any calendar.
+  if (d.op === 'rsvp') {
+    const msg = messages.find((x) => x.mid === d.mid && x.invite), answer = String(d.answer || '');
+    if (!msg || !['accepted', 'declined', 'tentative'].includes(answer)) throw new HttpsError('invalid-argument', 'NO_INVITE');
+    await countUse(uid, 'r', 100);
+    let out;
+    try { out = await lib.answerInvite(fetch, tokens, { mailbox: m.box, fromName: box.name || user.name || '', mid: msg.mid, answer }); }
+    catch (e) { console.error('rsvp failed', e.message); throw new HttpsError('failed-precondition', (/unauthorized_client|access_denied/.test(e.message) ? 'MAIL_ACCESS ' : '') + e.message.slice(0, 300)); }
+    const iv = lib.inviteView(out.invite), now = Date.now(), tz = user.tz || 'UTC';
+    const meet = { mid: msg.mid, title: iv.title, start: iv.start, end: iv.end, local: iv.local, tzid: iv.tzid, link: iv.link, organizer: (iv.organizer || {}).email || '', answer, at: now };
+    const up = { meet, awaiting: false };
+    // An accepted meeting moves the card on and becomes its next step; the reply counts as "interested" unless already sorted.
+    if (answer === 'accepted') {
+      if (['new', 'contacted', 'replied'].includes(card.stage)) up.stage = 'meeting';
+      if (!card.replyCat) up.replyCat = 'interested';
+      up.next = { text: 'Meeting: ' + iv.title, date: iv.start ? lib.localParts(iv.start, tz).day : (iv.local || '').slice(0, 10) };
+    } else if ((card.next || {}).text === 'Answer the reply') up.next = { text: '', date: '' };
+    await db().collection('cards').doc(d.cardId).update(up).catch((e) => console.error('rsvp card update failed', e.message));
+    return { ok: true, at: now, card: up };
+  }
 
   if (d.op === 'draft') {
     if (!messages.some((x) => !x.me)) throw new HttpsError('failed-precondition', 'There is no letter from this person to answer yet.');

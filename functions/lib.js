@@ -429,6 +429,79 @@ function unquote(text) {
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 function mailText(m) { const plain = partOf(m.payload, 'text/plain'); return unquote(plain || pageText(partOf(m.payload, 'text/html').replace(/<br\s*\/?>|<\/(p|div)>/gi, '\n'))).slice(0, 4000); }
+// ---------- Meeting invitations ----------
+// A calendar invitation arrives as a letter whose real content is an iCalendar part; its text part is often empty.
+// The program reads that part to show what the meeting is, and can answer it the way a calendar does: with a small
+// iCalendar reply to the organiser (accepted / declined / maybe).
+const WIN_TZ = { 'romance standard time': 'Europe/Paris', 'w. europe standard time': 'Europe/Berlin', 'central europe standard time': 'Europe/Budapest', 'central european standard time': 'Europe/Warsaw',
+  'gmt standard time': 'Europe/London', 'greenwich standard time': 'Atlantic/Reykjavik', 'fle standard time': 'Europe/Kyiv', 'e. europe standard time': 'Europe/Chisinau', 'gtb standard time': 'Europe/Bucharest',
+  'turkey standard time': 'Europe/Istanbul', 'russian standard time': 'Europe/Moscow', 'israel standard time': 'Asia/Jerusalem', 'arabian standard time': 'Asia/Dubai', 'arab standard time': 'Asia/Riyadh', 'india standard time': 'Asia/Kolkata',
+  'eastern standard time': 'America/New_York', 'central standard time': 'America/Chicago', 'mountain standard time': 'America/Denver', 'us mountain standard time': 'America/Phoenix', 'pacific standard time': 'America/Los_Angeles',
+  'alaskan standard time': 'America/Anchorage', 'hawaiian standard time': 'Pacific/Honolulu', 'atlantic standard time': 'America/Halifax', 'e. south america standard time': 'America/Sao_Paulo', 'aus eastern standard time': 'Australia/Sydney',
+  'new zealand standard time': 'Pacific/Auckland', 'singapore standard time': 'Asia/Singapore', 'china standard time': 'Asia/Shanghai', 'tokyo standard time': 'Asia/Tokyo', utc: 'UTC' };
+const ianaOf = (tzid) => { const k = String(tzid || '').replace(/^"|"$/g, '').trim(); if (!k) return ''; if (WIN_TZ[k.toLowerCase()]) return WIN_TZ[k.toLowerCase()]; try { new Intl.DateTimeFormat('en-US', { timeZone: k }); return k; } catch (e) { return ''; } };
+// A wall-clock time in a zone -> the moment in ms.
+function zonedMs(y, mo, d, h, mi, tz) {
+  const guess = Date.UTC(y, mo - 1, d, h, mi), wall = (ms) => { const o = {}; new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }).formatToParts(ms).forEach((x) => { o[x.type] = +x.value; }); return Date.UTC(o.year, o.month - 1, o.day, o.hour, o.minute); };
+  let ms = guess - (wall(guess) - guess); ms = guess - (wall(ms) - ms); return ms;
+}
+const icsText = (v) => String(v || '').replace(/\\n/gi, '\n').replace(/\\([,;\\])/g, '$1').trim();
+function parseInvite(ics) {
+  const lines = String(ics || '').replace(/\r\n[ \t]/g, '').replace(/\n[ \t]/g, '').split(/\r?\n/), up = (l) => l.toUpperCase();
+  const a = lines.findIndex((l) => up(l) === 'BEGIN:VEVENT'); if (a < 0) return null;
+  const b = lines.findIndex((l, i) => i > a && up(l) === 'END:VEVENT'); if (b < 0) return null;
+  const ev = []; let skip = 0; lines.slice(a + 1, b).forEach((l) => { if (/^BEGIN:/i.test(l)) skip++; if (!skip) ev.push(l); if (/^END:/i.test(l)) skip--; });
+  // A property line is NAME;PARAM=..;PARAM=..:value (a quoted parameter may contain a colon).
+  const split = (l) => { let q = false; for (let i = 0; i < l.length; i++) { if (l[i] === '"') q = !q; else if (l[i] === ':' && !q) return [l.slice(0, i), l.slice(i + 1)]; } return [l, '']; };
+  const prop = (name) => { const l = ev.find((x) => new RegExp('^' + name + '[;:]', 'i').test(x)); if (!l) return null; const [head, value] = split(l), params = {}; head.split(';').slice(1).forEach((x) => { const i = x.indexOf('='); if (i > 0) params[x.slice(0, i).toUpperCase()] = x.slice(i + 1).replace(/^"|"$/g, ''); }); return { raw: l, params, value }; };
+  const all = (name) => ev.filter((x) => new RegExp('^' + name + '[;:]', 'i').test(x)).map((l) => { const [head, value] = split(l), params = {}; head.split(';').slice(1).forEach((x) => { const i = x.indexOf('='); if (i > 0) params[x.slice(0, i).toUpperCase()] = x.slice(i + 1).replace(/^"|"$/g, ''); }); return { raw: l, params, value }; });
+  const when = (p) => { if (!p) return null; const m = String(p.value).match(/^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)?(Z)?)?/); if (!m) return null;
+    const allDay = !m[4], tz = m[7] ? 'UTC' : ianaOf(p.params.TZID), local = `${m[1]}-${m[2]}-${m[3]}` + (allDay ? '' : ` ${m[4]}:${m[5]}`);
+    return { local, allDay, tzid: m[7] ? 'UTC' : p.params.TZID || '', tz, ms: allDay ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : tz ? zonedMs(+m[1], +m[2], +m[3], +m[4], +m[5], tz) : 0 }; };
+  const person = (p) => ({ name: icsText(p.params.CN || ''), email: String(p.value || '').replace(/^mailto:/i, '').trim().toLowerCase(), stat: (p.params.PARTSTAT || '').toUpperCase() });
+  const st = when(prop('DTSTART')), en = when(prop('DTEND')), org = prop('ORGANIZER'), desc = icsText((prop('DESCRIPTION') || {}).value), loc = icsText((prop('LOCATION') || {}).value);
+  const teams = (ev.find((x) => /^X-MICROSOFT-SKYPETEAMSMEETINGURL[;:]/i.test(x)) || '').replace(/^[^:]*:/, '');
+  const link = teams || ((desc + ' ' + loc).match(/https?:\/\/[^\s<>"]*(teams\.microsoft\.com|teams\.live\.com|meet\.google\.com|zoom\.us|webex\.com|gotomeet|whereby\.com)[^\s<>"]*/i) || [''])[0];
+  const vtz = []; let cur = null; lines.forEach((l) => { if (up(l) === 'BEGIN:VTIMEZONE') cur = []; if (cur) cur.push(l); if (up(l) === 'END:VTIMEZONE' && cur) { vtz.push(cur.join('\r\n')); cur = null; } });
+  const method = ((lines.find((l) => /^METHOD:/i.test(l)) || '').slice(7).trim() || 'REQUEST').toUpperCase();
+  return { method, cancelled: method === 'CANCEL' || /^CANCELLED$/i.test((prop('STATUS') || {}).value || ''), uid: (prop('UID') || {}).value || '', seq: +((prop('SEQUENCE') || {}).value || 0) || 0, title: icsText((prop('SUMMARY') || {}).value).slice(0, 200),
+    start: st, end: en, organizer: org ? person(org) : null, attendees: all('ATTENDEE').map(person).slice(0, 30), place: loc.slice(0, 200), link: link.slice(0, 600),
+    raw: { start: (prop('DTSTART') || {}).raw || '', end: (prop('DTEND') || {}).raw || '', organizer: org ? org.raw : '', recur: (prop('RECURRENCE-ID') || {}).raw || '', vtz } };
+}
+// The iCalendar part of a letter, wherever the mail program put it: inline or as an attached .ics file.
+async function inviteOf(fetchFn, token, m) {
+  const find = (p) => { if (!p) return null; if (/^(text\/calendar|application\/ics)$/i.test(p.mimeType || '') || /\.ics$/i.test(p.filename || '')) return p; for (const c of p.parts || []) { const x = find(c); if (x) return x; } return null; };
+  const part = find(m.payload); if (!part || !part.body) return null;
+  let data = part.body.data;
+  if (!data && part.body.attachmentId) data = (await getJson(fetchFn, GMAIL + 'messages/' + m.id + '/attachments/' + part.body.attachmentId, token)).data;
+  return data ? parseInvite(b64dec(data)) : null;
+}
+// The answer a calendar sends back to the organiser. Times and the time-zone block are returned exactly as they came.
+const icsFold = (l) => { const out = []; let x = l; while (Buffer.byteLength(x) > 73) { let n = 73; while (Buffer.byteLength(x.slice(0, n)) > 73) n--; out.push(x.slice(0, n)); x = ' ' + x.slice(n); } out.push(x); return out.join('\r\n'); };
+const RSVP = { accepted: ['ACCEPTED', 'Accepted'], declined: ['DECLINED', 'Declined'], tentative: ['TENTATIVE', 'Tentative'] };
+function inviteReply({ inv, from, fromName, answer, now }) {
+  const [stat] = RSVP[answer], cn = String(fromName || '').replace(/["\r\n;:,]/g, ' ').trim(), stamp = new Date(now).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+  return ['BEGIN:VCALENDAR', 'PRODID:-//VECTOR Sales-co-pilot//EN', 'VERSION:2.0', 'METHOD:REPLY'].concat(inv.raw.vtz, ['BEGIN:VEVENT', 'UID:' + inv.uid, 'SEQUENCE:' + inv.seq, 'DTSTAMP:' + stamp],
+    [inv.raw.start, inv.raw.end, inv.raw.recur, inv.raw.organizer].filter(Boolean), ['SUMMARY:' + inv.title.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1'), `ATTENDEE;PARTSTAT=${stat}${cn ? ';CN="' + cn + '"' : ''}:mailto:${from}`, 'END:VEVENT', 'END:VCALENDAR'])
+    .join('\r\n').split('\r\n').map(icsFold).join('\r\n') + '\r\n';
+}
+async function answerInvite(fetchFn, tokens, { mailbox, fromName, mid, answer }) {
+  if (!RSVP[answer]) throw new Error('Unknown answer.');
+  const m = await getJson(fetchFn, GMAIL + 'messages/' + mid + '?format=full', await tokenFor(fetchFn, tokens, mailbox, READ)), inv = await inviteOf(fetchFn, await tokenFor(fetchFn, tokens, mailbox, READ), m);
+  if (!inv || !inv.uid || !inv.organizer || !inv.organizer.email) throw new Error('NO_INVITE');
+  if (inv.cancelled) throw new Error('INVITE_CANCELLED');
+  const now = Date.now(), ics = inviteReply({ inv, from: mailbox, fromName, answer, now }), who = String(fromName || '').replace(/[\r\n<>"]/g, ' ').trim(), ascii = /^[\x20-\x7e]*$/.test(who), A = 'vecI' + now.toString(36);
+  const note = `${who || mailbox} ${RSVP[answer][1].toLowerCase()} the invitation: ${inv.title}`;
+  const raw = [`From: ${who ? (ascii ? '"' + who + '"' : mimeWord(who)) + ' <' + mailbox + '>' : mailbox}`, `To: ${inv.organizer.email}`, `Subject: ${mimeWord(RSVP[answer][1] + ': ' + inv.title)}`, 'MIME-Version: 1.0', `Content-Type: multipart/alternative; boundary="${A}"`, '',
+    '--' + A, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', b64lines(note),
+    '--' + A, 'Content-Type: text/calendar; charset=UTF-8; method=REPLY', 'Content-Transfer-Encoding: base64', '', b64lines(ics), '--' + A + '--'].join('\r\n');
+  const d = await post(fetchFn, GMAIL + 'messages/send', { authorization: 'Bearer ' + await tokenFor(fetchFn, tokens, mailbox, SEND) }, { raw: b64url(raw), threadId: m.threadId });
+  return { id: d.id, threadId: d.threadId, invite: inv };
+}
+// What the program shows and stores about an invitation.
+const inviteView = (inv) => (inv ? { title: inv.title, start: inv.start ? inv.start.ms : 0, end: inv.end ? inv.end.ms : 0, local: inv.start ? inv.start.local : '', localEnd: inv.end ? inv.end.local : '', tzid: inv.start ? inv.start.tzid : '', allDay: !!(inv.start && inv.start.allDay),
+  organizer: inv.organizer, attendees: inv.attendees.map((x) => ({ name: x.name, email: x.email })), place: inv.place, link: inv.link, cancelled: inv.cancelled, canAnswer: !inv.cancelled && inv.method === 'REQUEST' && !!inv.uid } : null);
+
 // Everything said between the mailbox and one person since the first letter: the known threads plus any other
 // thread where the person wrote. Oldest first, at most the last 10 letters.
 async function convo(fetchFn, tokens, mailbox, addr, sinceMs, threadIds) {
@@ -437,8 +510,9 @@ async function convo(fetchFn, tokens, mailbox, addr, sinceMs, threadIds) {
   const ids = (threadIds || []).concat((found.messages || []).map((m) => m.threadId)).filter((x, i, arr) => x && arr.indexOf(x) === i).slice(0, 4), all = [];
   for (const id of ids) {
     const d = await getJson(fetchFn, GMAIL + 'threads/' + id + '?format=full', token);
-    (d.messages || []).forEach((m) => { const from = headOf(m, 'from'); if (/mailer-daemon|postmaster/i.test(from)) return;
-      all.push({ thread: id, at: +m.internalDate || 0, me: from.toLowerCase().includes(mailbox.toLowerCase()), from, subject: headOf(m, 'subject'), msgId: headOf(m, 'message-id'), text: mailText(m) }); });
+    for (const m of d.messages || []) { const from = headOf(m, 'from'); if (/mailer-daemon|postmaster/i.test(from)) continue; const me = from.toLowerCase().includes(mailbox.toLowerCase());
+      const invite = me ? null : inviteView(await inviteOf(fetchFn, token, m).catch(() => null));
+      all.push({ thread: id, mid: m.id, at: +m.internalDate || 0, me, from, subject: headOf(m, 'subject'), msgId: headOf(m, 'message-id'), text: mailText(m), invite }); }
   }
   return all.sort((x, y) => x.at - y.at).slice(-10);
 }
@@ -726,4 +800,4 @@ async function sendStep(fetchFn, tokens, d, run, now, rules) {
   return out;
 }
 
-module.exports = { campaignStats, cyrillicIn, nextOpenDay, dayOffWhy, ccOfZone, holidaysOf, WINTER, sigsOf, sigPick, footOf, chance, human, dayPlan, nextNewAt, reminderAt, sleep, assignVariants, mailSearch, mailThread, tzOf, companyDomain, isAutoReply, replyKind, sentSince, nextCheck, convo, reply, replyPrompt, unquote, mailText, READ, SEND, wroteBack, sendState, emptyVars, rawMail, sendMail, MAILER, mailToken, planRun, sendStep, threadState, tokenFor, localParts, inWindow, capFor, gapFor, watchPlan, UNIT, FAR, MODELS, LIMITS, brief, draftPrompt, polishPrompt, reviewPrompt, revisePrompt, parseJson, run, research, criterion, find, emailsOf, safeUrl, pageText, pageLinks, snippets, termsOf };
+module.exports = { parseInvite, inviteReply, answerInvite, inviteView, campaignStats, cyrillicIn, nextOpenDay, dayOffWhy, ccOfZone, holidaysOf, WINTER, sigsOf, sigPick, footOf, chance, human, dayPlan, nextNewAt, reminderAt, sleep, assignVariants, mailSearch, mailThread, tzOf, companyDomain, isAutoReply, replyKind, sentSince, nextCheck, convo, reply, replyPrompt, unquote, mailText, READ, SEND, wroteBack, sendState, emptyVars, rawMail, sendMail, MAILER, mailToken, planRun, sendStep, threadState, tokenFor, localParts, inWindow, capFor, gapFor, watchPlan, UNIT, FAR, MODELS, LIMITS, brief, draftPrompt, polishPrompt, reviewPrompt, revisePrompt, parseJson, run, research, criterion, find, emailsOf, safeUrl, pageText, pageLinks, snippets, termsOf };
