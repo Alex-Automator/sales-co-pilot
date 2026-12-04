@@ -395,3 +395,10 @@ to Meeting, sets the reply to "interested" when it was not sorted, clears "reply
 next step with its date; the answer is kept in card.meet. Cancelled invitations are shown as cancelled. The program
 does not write to the person's own Google Calendar (it has no calendar permission). Through the bridge Claude sees the
 invitation in get_conversation; answering stays with the person.
+Phone version (4 Dec 2026). Up to 700 px wide the program is a phone app: a bottom bar with icons (Today, Vector,
+Board, Widgets, Database), full-screen cards with tabs that slide sideways, and a first screen "Today" that a phone
+opens after sign-in. Today lists, across all the person's vectors: cards waiting for an answer (tap opens the card on
+the letter to answer), steps that are due, meetings ahead with the link to join, and campaigns in work; the Today tab
+shows how many answers wait. On the vector screen the builder of a new vector is folded behind "+ New vector". The AI
+helper no longer opens by itself on a phone. Setting up mailboxes, signatures and importing lists stays a desktop job:
+it works on a phone but is not arranged for it.

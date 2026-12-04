@@ -8,7 +8,7 @@
   const au = { status: CLOUD ? 'loading' : 'in', uid: 'me', role: 'admin', super: !CLOUD, ownerUid: '', users: [], guards: {}, err: '' };
   let S = load();
   if (!S.send) S.send = defaultSend();
-  let ui = { open: null, edit: null, q: '', ftype: 'all', fdue: false, zone: 'company', dbtab: 'library', delArm: false, adding: null, fresh: null, popped: null, menu: null, legendEdit: false, fcolor: '', ctab: 'details', lq: '', imp: null, prev: -1, checkLeft: 0, cal: 0, ai: !S.guideSeen, aiView: 'home', aiLog: [] };
+  let ui = { open: null, edit: null, q: '', ftype: 'all', fdue: false, zone: 'company', dbtab: 'library', delArm: false, adding: null, fresh: null, popped: null, menu: null, legendEdit: false, fcolor: '', ctab: 'details', lq: '', imp: null, prev: -1, checkLeft: 0, cal: 0, ai: !S.guideSeen && !(window.matchMedia && window.matchMedia('(max-width:700px)').matches), aiView: 'home', aiLog: [] };
 
   function load() {
     if (CLOUD) { const s = emptyState(); try { Object.assign(s, JSON.parse(localStorage.getItem(PKEY)) || {}); } catch (e) {} return s; }
@@ -22,6 +22,7 @@
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = (p) => p + Math.random().toString(36).slice(2, 9);
   const today = () => new Date().toISOString().slice(0, 10);
+  const phone = () => !!(window.matchMedia && window.matchMedia('(max-width:700px)').matches);
   const stageColor = (s) => (STAGES.find((x) => x[0] === s) || STAGES[0])[1];
   const stageIdx = (s) => STAGES.findIndex((x) => x[0] === s);
   const item = (zone, id) => S.zones[zone].find((x) => x.id === id);
@@ -117,6 +118,7 @@
     S.taken = (S.taken || []).filter((x) => x.owner !== au.uid).concat(Object.keys(mine).map((k) => mine[k]));
   }
   const draftComplete = () => ZONES.every((z) => item(z, S.draft[z]));
+  const draftAny = () => ZONES.some((z) => item(z, S.draft[z]));
   const sameVector = (d) => S.vectors.find((v) => ZONES.every((z) => v[z] === d[z]));
 
   function pic(zone, it, cls) {
@@ -135,9 +137,38 @@
   const mi = (act, label, extra, off) => `<button class="mi" data-act="${act}" ${off ? 'disabled' : ''}><span>${label}</span>${extra ? `<small>${extra}</small>` : ''}</button>`;
 
   // ---------- views ----------
+  const NAV_ICONS = { today: '<path d="M4 12.5 12 5l8 7.5"/><path d="M6.5 11v8h11v-8"/>', vector: '<path d="M4 6h6l4 6-4 6H4l4-6z"/><path d="M13 6h3l4 6-4 6h-3"/>', board: '<rect x="4" y="5" width="4.5" height="14" rx="1"/><rect x="10" y="5" width="4.5" height="9" rx="1"/><rect x="16" y="5" width="4.5" height="11" rx="1"/>',
+    analytics: '<path d="M5 19V10M12 19V5M19 19v-6"/>', database: '<ellipse cx="12" cy="6.5" rx="7" ry="2.5"/><path d="M5 6.5v11c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-11M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/>' };
+  // What waits for the person today, across all their vectors: answers to give, steps that are due, meetings ahead, campaigns in work.
+  function todayList() {
+    const cards = myCards().filter((c) => !closed(c)), td = today(), now = Date.now();
+    const need = cards.filter((c) => c.awaiting).sort((a, b) => ((a.next || {}).date || '9') < ((b.next || {}).date || '9') ? -1 : 1);
+    const due = cards.filter((c) => !c.awaiting && c.next && c.next.date && c.next.date <= td && !(c.meet && c.meet.answer === 'accepted' && c.meet.start > now)).sort((a, b) => (a.next.date < b.next.date ? -1 : 1));
+    const meets = cards.filter((c) => c.meet && c.meet.answer !== 'declined' && c.meet.start > now - 3600000).sort((a, b) => a.meet.start - b.meet.start);
+    const camps = cards.filter((c) => c.type === 'campaign' && (c.stage === 'contacted' || c.alert));
+    return { need, due, meets, camps };
+  }
+  function vToday() {
+    const L = todayList(), vec = (c) => { const v = S.vectors.find((x) => x.id === c.vid); return v ? [(item('company', v.company) || {}).name, (item('topic', v.topic) || {}).name].filter(Boolean).join(' · ') : ''; };
+    const who = (c) => (c.type === 'contact' ? [c.f.jobTitle, c.f.company].filter(Boolean).join(' · ') : c.type === 'company' ? c.f.website || '' : '');
+    const row = (c, badge, sub) => `<div class="trow" role="button" tabindex="0" data-act="todayOpen" data-id="${c.id}"><span class="tava t-${c.type}">${c.type === 'contact' ? esc(initials(c.title || c.f.company || '?')) : svg(TYPE_ICONS[c.type])}</span>
+      <span class="tmain"><b>${esc(c.title || '—')}</b><small>${esc(sub || who(c) || vec(c))}</small>${sub || who(c) ? `<small class="tv">${esc(vec(c))}</small>` : ''}</span>${badge || ''}<span class="tgo">›</span></div>`;
+    const dm = (d) => d.slice(8) + '.' + d.slice(5, 7), mt = (ms) => new Date(ms).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const sec = (title, n, body, cls) => `<section class="tsec ${cls || ''}"><h2>${title}${n ? `<i>${n}</i>` : ''}</h2>${body}</section>`;
+    const need = L.need.map((c) => row(c, `<span class="rep">${t('replyWaiting')}</span>`)).join('');
+    const due = L.due.map((c) => row(c, `<span class="due ${c.next.date < today() ? 'overdue' : ''}">${c.next.date < today() ? dm(c.next.date) : t('today')}</span>`, c.next.text)).join('');
+    const meets = L.meets.map((c) => row(c, c.meet.link ? `<a class="tjoin" href="${esc(c.meet.link)}" target="_blank" rel="noopener" data-stop>${t('tdJoin')}</a>` : '', `${mt(c.meet.start)} · ${c.meet.title || ''}`)).join('');
+    const camps = L.camps.map((c) => row(c, c.alert ? `<span class="blk">${t('alertBadge')}</span>` : `<span class="due">${t('st_' + c.stage)}</span>`)).join('');
+    const empty = !L.need.length && !L.due.length;
+    return `<main class="tscreen"><div class="thead"><h1>${t('navToday')}</h1><p class="sub">${new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>
+      ${empty ? `<div class="tfree"><b>${t('tdFree')}</b><span>${t('tdFreeSub')}</span></div>` : ''}
+      ${need ? sec(t('tdNeed'), L.need.length, need, 'hot') : ''}${due ? sec(t('tdDue'), L.due.length, due) : ''}${meets ? sec(t('tdMeet'), L.meets.length, meets) : ''}${camps ? sec(t('tdCamps'), L.camps.length, camps) : ''}
+      <button class="btn ghost tall" data-act="view" data-v="vector">${t('tdAll')}</button></main>`;
+  }
   function top() {
-    const tabs = ['vector', 'board', 'analytics', 'database'].map((v) =>
-      `<button class="tab ${S.view === v ? 'on' : ''}" data-act="view" data-v="${v}" ${v === 'board' && !activeVector() ? 'disabled' : ''}>${t(v)}</button>`).join('');
+    const wait = S.view === 'today' ? 0 : todayList().need.length;
+    const tabs = ['today', 'vector', 'board', 'analytics', 'database'].map((v) =>
+      `<button class="tab ${v === 'today' ? 'tmo' : ''} ${S.view === v ? 'on' : ''}" data-act="view" data-v="${v}" ${v === 'board' && !activeVector() ? 'disabled' : ''}><span class="ti">${svg(NAV_ICONS[v])}${v === 'today' && wait ? `<i class="tn">${wait}</i>` : ''}</span><span class="tl">${t(v === 'today' ? 'navToday' : v)}</span></button>`).join('');
     const av = activeVector();
     const crumb = S.view === 'board' && av ? ZONES.map((z) => esc((item(z, av[z]) || {}).name || '—')).join(' › ') : '';
     const u = S.user, ava = u.photo ? `<img src="${esc(u.photo)}" alt="" referrerpolicy="no-referrer">` : esc(initials(u.name));
@@ -193,7 +224,7 @@
       <section class="vtop"><div class="vhead"><div><h1>${t('vectorsTitle')}</h1><p class="sub">${t('vectorsSub')}</p></div>
         ${CLOUD ? `<label class="showf"><span>${t('showLabel')}</span><select class="in" data-show><option value="mine" ${showMode() === 'mine' ? 'selected' : ''}>${t('showMine')}</option><option value="all" ${showMode() === 'all' ? 'selected' : ''}>${t('showAll')}</option>${
           au.role !== 'admin' ? '' : au.users.filter((u) => u.id !== au.uid && u.role !== 'pending').map((u) => `<option value="${u.id}" ${showMode() === u.id ? 'selected' : ''}>${esc(u.name || u.email)}</option>`).join('')}</select></label>` : ''}</div><div class="vlist">${rows}</div></section>
-      <section class="vnew">${seed}<div class="builder"><div class="bl"><b>${t('newVectorTitle')}</b><span class="sub">${t('newVectorSub')}</span></div>
+      <section class="vnew ${ui.vnew || !myVectors().length || draftAny() ? 'open' : ''}">${seed}<button class="btn ghost tall vnewb" data-act="vnewTog">${ui.vnew ? '▾' : '+'} ${t('newVectorTitle')}</button><div class="builder"><div class="bl"><b>${t('newVectorTitle')}</b><span class="sub">${t('newVectorSub')}</span></div>
         <div class="chev draft ${ready ? 'ready' : ''}">${chevron(S.draft, { draft: true })}</div>
         <button class="btn" data-act="fixVector" ${ready && !dup ? '' : 'disabled'}>${dup ? t('vectorExists') : t('fixVector')}</button></div>
         <div class="zones">${zones}</div></section></main>`;
@@ -1019,7 +1050,7 @@
     if (au.status !== 'in') { document.getElementById('app').innerHTML = vGate(); return; }
     const place = [S.view, ui.open || '', ui.ctab || '', ui.var || '', ui.edit ? ui.edit.kind + (ui.edit.id || '') : '', ui.ai ? 1 : 0].join('|'), same = place === render.place; render.place = place;
     const kept = same ? Array.prototype.filter.call(document.querySelectorAll('#app *'), (e) => e.scrollTop > 0).map((e) => [pathOf(e), e.tagName, e.className, e.scrollTop]) : [], pageY = window.scrollY;
-    const view = { vector: vVector, board: vBoard, analytics: vWidgets, database: vDatabase }[S.view] || vVector;
+    const view = { today: vToday, vector: vVector, board: vBoard, analytics: vWidgets, database: vDatabase }[S.view] || vVector;
     const html = view();
     const oldBoard = document.querySelector('.board'), keepX = oldBoard ? oldBoard.scrollLeft : 0;
     document.documentElement.lang = S.lang === 'uk' ? 'uk' : 'en';
@@ -1145,6 +1176,7 @@
     seqTabDel() { const s = seqOf(cur()), k = curVar(s); if (k === 'A') return; delete s.alt[k]; ui.var = 'A'; ui.prev = -1; commit(); },
     seqDel(d) { stepsOf(cur()).splice(+d.i, 1); ui.prev = -1; commit(); },
     sendOpen() { ui.edit = { kind: 'send' }; ui.menu = null; render(); },
+    vnewTog() { ui.vnew = !ui.vnew; render(); },
     statsTog() { ui.statsOpen = ui.statsOpen === false; render(); },
     sendTog(d) { S.send[d.k] = d.k === 'holidays' ? S.send.holidays === false : !S.send[d.k]; commit(); },
     toneToggle(d) { const s = curParam().s; s.tones = s.tones || []; const i = s.tones.indexOf(d.v); if (i < 0) s.tones.push(d.v); else s.tones.splice(i, 1); commit(); },
@@ -1271,6 +1303,7 @@
     zone(d) { ui.zone = d.v; render(); },
     dbtab(d) { ui.dbtab = d.v; render(); },
     ctag(d) { ui.ctag = d.v; render(); },
+    todayOpen(d) { const c = S.cards.find((x) => x.id === d.id); if (!c) return; S.active = c.vid; save(); this.open(d); },
     open(d) { ui.open = d.id; ui.delArm = false; const oc = S.cards.find((x) => x.id === d.id); ui.ctab = oc && oc.type === 'contact' && oc.awaiting && hasConvo(oc) ? 'sequence' : 'details'; ui.cvAll = false; ui.imp = null; ui.prev = -1; ui.lq = ''; render(); },
     close() { ui.open = null; render(); },
     closeAny() { ui.open = null; ui.edit = null; render(); },
@@ -1312,6 +1345,7 @@
   }
 
   document.addEventListener('click', (e) => {
+    if (e.target.closest('[data-stop]')) return;
     const el = e.target.closest('[data-act]');
     if (ui.menu && !e.target.closest('.right')) { ui.menu = null; if (!el) { render(); return; } }
     if (!el || el.tagName === 'A' || el.disabled) return;
@@ -1466,7 +1500,7 @@
         Object.assign(au, { err: '' }, a);
         ui.adding = null; ui.q = ''; ui.ctab = 'details'; ui.imp = null;
         if (a.user) S.user = { name: a.user.name || '', email: a.user.email || '', photo: a.user.photo || '' };
-        if (a.status !== 'in') { au.users = []; ui.open = null; ui.edit = null; } else { S.view = 'vector'; S.draft = {}; if (a.role !== 'admin' && S.show !== 'mine' && S.show !== 'all') S.show = ''; }
+        if (a.status !== 'in') { au.users = []; ui.open = null; ui.edit = null; } else { S.view = phone() ? 'today' : 'vector'; S.draft = {}; if (a.role !== 'admin' && S.show !== 'mine' && S.show !== 'all') S.show = ''; }
         render();
       },
       // Server data replaces the matching part of the state; the screen is not redrawn under someone who is typing.
