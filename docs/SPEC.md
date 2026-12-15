@@ -402,3 +402,7 @@ the letter to answer), steps that are due, meetings ahead with the link to join,
 shows how many answers wait. On the vector screen the builder of a new vector is folded behind "+ New vector". The AI
 helper no longer opens by itself on a phone. Setting up mailboxes, signatures and importing lists stays a desktop job:
 it works on a phone but is not arranged for it.
+
+
+### Answers sent from the mail program
+A card that waits for an answer stops asking when our letter to that person leaves the mailbox by any route: the server looks into the Sent folder (every 10 minutes during the first day, then every 2 hours), and opening the card checks at once. The conversation is read anew each time a card is opened and shows up to 30 letters; when the last letter is ours, it is the one in focus.

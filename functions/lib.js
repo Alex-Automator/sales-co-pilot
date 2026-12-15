@@ -503,7 +503,7 @@ const inviteView = (inv) => (inv ? { title: inv.title, start: inv.start ? inv.st
   organizer: inv.organizer, attendees: inv.attendees.map((x) => ({ name: x.name, email: x.email })), place: inv.place, link: inv.link, cancelled: inv.cancelled, canAnswer: !inv.cancelled && inv.method === 'REQUEST' && !!inv.uid } : null);
 
 // Everything said between the mailbox and one person since the first letter: the known threads plus any other
-// thread where the person wrote. Oldest first, at most the last 10 letters.
+// thread where the person wrote. Oldest first, at most the last 30 letters.
 async function convo(fetchFn, tokens, mailbox, addr, sinceMs, threadIds) {
   const token = await tokenFor(fetchFn, tokens, mailbox, READ), a = String(addr || '').replace(/[^\w.+\-@]/g, '');
   const found = await getJson(fetchFn, GMAIL + 'messages?maxResults=20&includeSpamTrash=true&q=' + encodeURIComponent(`from:${a} after:${Math.floor((sinceMs || 0) / 1000) - 120}`), token);
@@ -514,7 +514,7 @@ async function convo(fetchFn, tokens, mailbox, addr, sinceMs, threadIds) {
       const invite = me ? null : inviteView(await inviteOf(fetchFn, token, m).catch(() => null));
       all.push({ thread: id, mid: m.id, at: +m.internalDate || 0, me, from, subject: headOf(m, 'subject'), msgId: headOf(m, 'message-id'), text: mailText(m), invite }); }
   }
-  return all.sort((x, y) => x.at - y.at).slice(-10);
+  return all.sort((x, y) => x.at - y.at).slice(-30);
 }
 // Past correspondence in a mailbox: threads that match a Gmail query, newest first, each with who took part and how it ended.
 async function mailSearch(fetchFn, tokens, mailbox, q, max) {

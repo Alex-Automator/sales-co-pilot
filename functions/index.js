@@ -298,7 +298,16 @@ const convoHandler = async (req) => {
   try { messages = await lib.convo(fetch, tokens, m.box, to, m.since, m.threads); }
   catch (e) { console.error('convo read failed', e.message); throw new HttpsError('failed-precondition', (/unauthorized_client|access_denied/.test(e.message) ? 'MAIL_READ ' : '') + e.message.slice(0, 300)); }
   const view = messages.map((x) => ({ me: x.me, from: x.from, at: x.at, subject: x.subject, text: x.text, mid: x.invite ? x.mid : '', invite: x.invite || null }));
-  if (d.op === 'read') return { box: m.box, to, messages: view };
+  // Answered from the mail program instead of the card: the last letter is ours, so the card stops asking and the
+  // server watches for the person's next letter, exactly as after an answer sent from here.
+  const lastM = messages[messages.length - 1];
+  let awaiting = !!card.awaiting;
+  if (awaiting && lastM && lastM.me) {
+    awaiting = false;
+    await db().collection('cards').doc(d.cardId).update(Object.assign({ awaiting: false }, (card.next || {}).text === 'Answer the reply' ? { next: { text: '', date: '' } } : {})).catch(() => {});
+    await db().collection('convos').doc(d.cardId).set({ cid: d.cardId, box: m.box, to, since: lastM.at + 120000, due: Date.now() + 10 * 60000, until: Date.now() + 30 * 86400000 }).catch(() => {});
+  }
+  if (d.op === 'read') return { box: m.box, to, messages: view, awaiting };
 
   // The answer to a meeting invitation: the organiser's calendar gets it the way it gets one from any calendar.
   if (d.op === 'rsvp') {
@@ -328,7 +337,7 @@ const convoHandler = async (req) => {
     const docs = ((shared.exists && shared.data().docs) || []).filter((x) => !x.company || x.company === v.company).sort((a, b) => (a.priority || 9) - (b.priority || 9));
     try {
       return await lib.reply(fetch, { claude: ANTHROPIC_API_KEY.value().trim(), gpt: OPENAI_API_KEY.value().trim() }, { engine: d.engine === 'gpt' ? 'gpt' : 'claude', ui: d.ui === 'uk' ? 'uk' : 'en', company: co, direction, audience, topic, docs,
-        card: { title: '', notes: card.notes }, person: { name: card.title, jobTitle: (card.f || {}).jobTitle, company: (card.f || {}).company }, myName: box.name || user.name || '', messages, comment: d.comment, draft: d.draft });
+        card: { title: '', notes: card.notes }, person: { name: card.title, jobTitle: (card.f || {}).jobTitle, company: (card.f || {}).company }, myName: box.name || user.name || '', messages: messages.slice(-10), comment: d.comment, draft: d.draft });
     } catch (e) { console.error('convo draft failed', e.message); throw new HttpsError('internal', e.message.slice(0, 300)); }
   }
 
@@ -358,7 +367,7 @@ async function replyCard(d, run, ref, kind) {
     const cref = db().collection('cards').doc(d.cid), c = (await cref.get()).data(); if (!c) return;
     await cref.update({ awaiting: true, stage: ['new', 'contacted'].includes(c.stage) ? 'replied' : c.stage, next: { text: 'Answer the reply', date: new Date().toISOString().slice(0, 10) }, replyKind: kind || 'human',
       tags: (c.tags || []).filter((x) => x !== 'auto-reply').concat(kind === 'auto' ? ['auto-reply'] : []), mail: { box: run.from, sig: run.sigId || '', threads: (d.threads || []).concat(d.threadId || []).filter((x, i, a) => x && a.indexOf(x) === i), since: (d.sentAt || [])[0] || Date.now() } });
-    await ref.update({ card: d.cid }); return;
+    await ref.update({ card: d.cid }); await watchOurs(d.cid, run.from, d.to); return;
   }
   const id = 'k' + ref.id.replace(/[^a-zA-Z0-9]/g, '').slice(-14) + Date.now().toString(36);
   await db().collection('cards').doc(id).set({ id, vid: run.vid, owner: run.owner, acl: run.acl || [], ord: Date.now(), type: 'contact', stage: 'replied', title: d.name || d.company || d.to, vec: run.cardVec || {}, parent: d.cid,
@@ -367,7 +376,11 @@ async function replyCard(d, run, ref, kind) {
     tags: (d.tags || []).concat(kind === 'auto' ? ['auto-reply'] : []), replyKind: kind || 'human',
     mail: { box: run.from, sig: run.sigId || '', threads: (d.threads || []).concat(d.threadId || []).filter((x, i, a) => x && a.indexOf(x) === i), since: (d.sentAt || [])[0] || Date.now() } });
   await db().collection('leads').doc(d.lead).update({ card: id, replied: true }).catch(() => {});
+  await watchOurs(id, run.from, d.to);
 }
+// A card asks for an answer. People often answer from their mail program, so the server also looks into the Sent folder:
+// once a letter to this person has left the mailbox, the card stops asking and the watch turns to their next letter.
+const watchOurs = (cid, box, to) => { const now = Date.now(); return db().collection('convos').doc(cid).set({ cid, box, to: String(to || '').toLowerCase(), ours: true, since: now + 120000, due: now + 10 * 60000, until: now + 30 * 86400000 }).catch(() => {}); };
 
 // Every two minutes: look for replies, then let each mailbox send at most one letter if the sending rules allow it.
 exports.tick = onSchedule({ schedule: 'every 1 minutes', timeoutSeconds: 110, memory: '512MiB', maxInstances: 1, concurrency: 1 }, async () => {
@@ -486,9 +499,14 @@ async function tickBody() {
   await inChunks(talks.docs, 6, async (doc) => {
     const c = doc.data();
     try {
-      if (await lib.wroteBack(fetch, tokens, c.box, c.to, c.since)) {
+      if (c.ours) { // the card waits for our answer: was it sent from the mail program?
+        if (await lib.sentSince(fetch, tokens, c.box, c.to, c.since)) {
+          const cref = db().collection('cards').doc(c.cid), cd = (await cref.get()).data();
+          if (cd && cd.awaiting) await cref.update(Object.assign({ awaiting: false }, (cd.next || {}).text === 'Answer the reply' ? { next: { text: '', date: '' } } : {})).catch(() => {});
+          await doc.ref.set({ cid: c.cid, box: c.box, to: c.to, since: now + 120000, due: now + 10 * 60000, until: now + 30 * 86400000 }); return; }
+      } else if (await lib.wroteBack(fetch, tokens, c.box, c.to, c.since)) {
         await db().collection('cards').doc(c.cid).update({ awaiting: true, next: { text: 'Answer the reply', date: new Date().toISOString().slice(0, 10) } }).catch(() => {});
-        await doc.ref.delete(); return; }
+        await doc.ref.set({ cid: c.cid, box: c.box, to: c.to, ours: true, since: now + 120000, due: now + 10 * 60000, until: now + 30 * 86400000 }); return; }
       if (now > c.until) { await doc.ref.delete(); return; }
       await doc.ref.update({ due: now + (now - c.since < 86400000 ? 10 * 60000 : 2 * 3600000) });
     } catch (e) { console.error('convo watch failed', doc.id, e.message); await doc.ref.update({ due: now + 30 * 60000 }).catch(() => {}); }

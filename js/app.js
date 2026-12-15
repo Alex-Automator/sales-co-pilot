@@ -598,8 +598,8 @@
   const hasConvo = (c) => CLOUD && c.type === 'contact' && !!(c.parent || c.mail) && !!String(c.f.email || '').trim();
   function convoLoad(cid, quiet) {
     if (!quiet) { ui.convo = { cid, loading: true }; render(); }
-    Cloud.fn('convo', { cardId: cid, op: 'read' }, 60000).then((r) => { if (ui.open !== cid) return; ui.convo = Object.assign({ cid }, r); render(); },
-      (e) => { if (ui.open !== cid) return; ui.convo = { cid, err: convoWhy(e) }; render(); });
+    Cloud.fn('convo', { cardId: cid, op: 'read' }, 60000).then((r) => { if (ui.open !== cid) return; ui.convo = Object.assign({ cid }, r); const k = S.cards.find((x) => x.id === cid); if (k && r.awaiting === false && k.awaiting) { k.awaiting = false; if (k.next && k.next.text === 'Answer the reply') k.next = { text: '', date: '' }; } render(); },
+      (e) => { if (ui.open !== cid) return; if (quiet && ui.convo && ui.convo.cid === cid && ui.convo.messages) return; ui.convo = { cid, err: convoWhy(e) }; render(); });
   }
   function convoWhy(e) {
     const m = String((e && e.message) || e);
@@ -631,9 +631,9 @@
     const one = (m) => `<div class="cvm ${m.me ? 'me' : ''}"><small>${m.me ? t('cvMe') : esc(String(m.from).replace(/<.*>/, '').replace(/"/g, '').trim() || cv.to)} · ${when(m.at)}${m.subject ? ' · ' + esc(m.subject) : ''}</small>${m.invite ? invBox(m) : ''}${m.text || !m.invite ? `<pre>${esc(m.text || '')}</pre>` : ''}</div>`;
     // What matters comes first: the letter that waits for an answer (or the last one), the answer box right under it,
     // and the earlier letters folded away below, newest first.
-    const list = cv.messages || [], last = list[list.length - 1], lastIn = list.filter((m) => !m.me).slice(-1)[0], focus = c.awaiting && lastIn ? lastIn : last, older = list.filter((m) => m !== focus).reverse();
+    const list = cv.messages || [], last = list[list.length - 1], lastIn = list.filter((m) => !m.me).slice(-1)[0], focus = c.awaiting && lastIn && !(last && last.me) ? lastIn : last, older = list.filter((m) => m !== focus).reverse();
     const what = !focus ? '' : focus.invite && !(c.meet && c.meet.mid === focus.mid) && focus.invite.canAnswer ? t('cvWantInvite') : c.awaiting && !focus.me ? t('cvWantAnswer') : focus.me ? t('cvWaitThem') : '';
-    const top = focus ? `${what ? `<p class="cvwhat ${c.awaiting ? 'hot' : ''}">${what}</p>` : ''}${one(focus)}` : `<p class="sub">${t('cvEmpty')}</p>`;
+    const top = focus ? `${what ? `<p class="cvwhat ${c.awaiting && !focus.me ? 'hot' : ''}">${what}</p>` : ''}${one(focus)}` : `<p class="sub">${t('cvEmpty')}</p>`;
     const hist = older.length ? `<div class="cvold"><button class="link small" data-act="cvAll">${ui.cvAll ? '▾' : '▸'} ${t('cvEarlier')} · ${older.length}</button>${ui.cvAll ? `<div class="cvlist">${older.map(one).join('')}</div>` : ''}</div>` : '';
     const need = ui.cvNeed && ui.cvNeed.cid === c.id ? `<div class="revbox"><b>${t('needTitle')}</b><ul>${ui.cvNeed.list.map((q) => `<li>${esc(q)}</li>`).join('')}</ul><small>${t('cvNeedNote')}</small></div>` : '';
     const rn = ui.run && ui.run.cid === c.id && ui.run.run && ui.run.run.status === 'active' ? ui.run : null;
@@ -1304,7 +1304,7 @@
     dbtab(d) { ui.dbtab = d.v; render(); },
     ctag(d) { ui.ctag = d.v; render(); },
     todayOpen(d) { const c = S.cards.find((x) => x.id === d.id); if (!c) return; S.active = c.vid; save(); this.open(d); },
-    open(d) { ui.open = d.id; ui.delArm = false; const oc = S.cards.find((x) => x.id === d.id); ui.ctab = oc && oc.type === 'contact' && oc.awaiting && hasConvo(oc) ? 'sequence' : 'details'; ui.cvAll = false; ui.imp = null; ui.prev = -1; ui.lq = ''; render(); },
+    open(d) { ui.open = d.id; ui.delArm = false; const oc = S.cards.find((x) => x.id === d.id); ui.ctab = oc && oc.type === 'contact' && oc.awaiting && hasConvo(oc) ? 'sequence' : 'details'; ui.cvAll = false; ui.imp = null; ui.prev = -1; ui.lq = ''; if (oc && hasConvo(oc) && ui.convo && ui.convo.cid === oc.id && ui.convo.messages) convoLoad(oc.id, true); render(); },
     close() { ui.open = null; render(); },
     closeAny() { ui.open = null; ui.edit = null; render(); },
     closeBg(d, e) { if (e.target.classList.contains('overlay')) { ui.open = null; ui.edit = null; render(); } },
